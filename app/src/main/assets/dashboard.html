@@ -10977,6 +10977,10 @@ const rootCopy = {
       'repeater-routing': {t: 'Repeater without a proxy', d: 'Routes Wi-Fi repeater clients through the phone, so they don’t have to set a proxy.'},
       disks: {t: 'USB disks', d: 'Mounts USB drives formatted as ext4, exFAT, NTFS or F2FS so modules can keep their media there.'},
       cpu: {t: 'CPU power profile', d: 'Chooses how the processor trades speed for heat and power use.'},
+      'charge-current': {t: 'Charge current limit', d: 'Caps how fast the battery charges, so a phone that stays plugged in charges gently and runs cooler.'},
+      'thermal-guard': {t: 'Thermal guard', d: 'Pauses the heavy modules you pick while the battery is hot, and starts them again once it has cooled down.'},
+      'wifi-watchdog': {t: 'Wi-Fi watchdog', d: 'Checks every minute that the phone is still on your network, and restarts Wi-Fi when it has dropped off.'},
+      zram: {t: 'Compressed RAM swap (zram)', d: 'Sets the size and compression of zram, so more modules fit in memory before Android starts closing apps.'},
       reboot: {t: 'Scheduled reboot', d: 'Restarts the phone at a set time so a long-running server starts fresh.'},
       chroot: {t: 'Run modules with chroot (experimental)', d: 'Runs modules in a real chroot instead of proot: faster, but modules then run as root on the phone. Modules that need System V IPC stay on proot.'},
     },
@@ -11002,6 +11006,10 @@ const rootCopy = {
       'repeater-routing': {t: 'Repetidor sem proxy', d: 'Roteia os clientes do repetidor Wi-Fi pelo celular, sem que precisem configurar um proxy.'},
       disks: {t: 'Discos USB', d: 'Monta pendrives e HDs USB formatados em ext4, exFAT, NTFS ou F2FS para os módulos guardarem mídia neles.'},
       cpu: {t: 'Perfil de energia da CPU', d: 'Escolhe como o processador equilibra velocidade, calor e consumo.'},
+      'charge-current': {t: 'Limite de corrente de carga', d: 'Limita a velocidade de carga da bateria, para um telefone sempre na tomada carregar devagar e esquentar menos.'},
+      'thermal-guard': {t: 'Proteção térmica', d: 'Pausa os módulos pesados que você escolher enquanto a bateria está quente e os inicia de novo quando ela esfria.'},
+      'wifi-watchdog': {t: 'Vigia do Wi-Fi', d: 'Verifica a cada minuto se o telefone ainda está na sua rede e reinicia o Wi-Fi quando ele caiu.'},
+      zram: {t: 'Swap comprimido na RAM (zram)', d: 'Define o tamanho e a compressão da zram, para caberem mais módulos na memória antes de o Android começar a fechar apps.'},
       reboot: {t: 'Reinício agendado', d: 'Reinicia o celular num horário definido para um servidor que roda há muito tempo recomeçar limpo.'},
       chroot: {t: 'Rodar módulos com chroot (experimental)', d: 'Roda os módulos num chroot real em vez do proot: mais rápido, mas os módulos passam a rodar como root no celular. Módulos que precisam de System V IPC continuam no proot.'},
     },
@@ -11027,6 +11035,10 @@ const rootCopy = {
       'repeater-routing': {t: 'مكرّر دون وكيل', d: 'يوجّه أجهزة مكرّر Wi-Fi عبر الهاتف، فلا تحتاج إلى ضبط وكيل.'},
       disks: {t: 'أقراص USB', d: 'يركّب أقراص USB المهيأة بنظام ext4 أو exFAT أو NTFS أو F2FS لتحفظ الوحدات وسائطها عليها.'},
       cpu: {t: 'ملف طاقة المعالج', d: 'يختار كيف يوازن المعالج بين السرعة والحرارة واستهلاك الطاقة.'},
+      'charge-current': {t: 'حدّ تيار الشحن', d: 'يحدّ من سرعة شحن البطارية، ليشحن الهاتف الموصول دائمًا بلطف ويبقى أبرد.'},
+      'thermal-guard': {t: 'الحماية الحرارية', d: 'يوقف مؤقتًا الوحدات الثقيلة التي تختارها ما دامت البطارية ساخنة، ويعيد تشغيلها بعد أن تبرد.'},
+      'wifi-watchdog': {t: 'مراقب Wi-Fi', d: 'يتحقق كل دقيقة من أن الهاتف ما زال متصلًا بشبكتك، ويعيد تشغيل Wi-Fi إذا انقطع.'},
+      zram: {t: 'Swap مضغوطة في الذاكرة (zram)', d: 'يضبط حجم zram وطريقة ضغطها، لتتسع الذاكرة لوحدات أكثر قبل أن يبدأ Android بإغلاق التطبيقات.'},
       reboot: {t: 'إعادة تشغيل مجدولة', d: 'يعيد تشغيل الهاتف في وقت محدد ليبدأ الخادم الذي يعمل طويلًا من جديد.'},
       chroot: {t: 'تشغيل الوحدات عبر chroot (تجريبي)', d: 'يشغّل الوحدات في chroot حقيقي بدل proot: أسرع، لكن الوحدات تعمل حينها بصلاحية الروت على الهاتف. تبقى الوحدات التي تحتاج System V IPC على proot.'},
     },
@@ -11052,6 +11064,10 @@ const rootCopy = {
       'repeater-routing': {t: 'Повторитель без прокси', d: 'Маршрутизирует клиентов Wi-Fi-повторителя через телефон, чтобы им не нужно было настраивать прокси.'},
       disks: {t: 'USB-диски', d: 'Монтирует USB-накопители с ext4, exFAT, NTFS или F2FS, чтобы модули хранили на них медиафайлы.'},
       cpu: {t: 'Профиль питания процессора', d: 'Определяет, как процессор балансирует скорость, нагрев и энергопотребление.'},
+      'charge-current': {t: 'Ограничение тока зарядки', d: 'Ограничивает скорость зарядки батареи, чтобы постоянно подключённый телефон заряжался бережно и меньше грелся.'},
+      'thermal-guard': {t: 'Защита от перегрева', d: 'Приостанавливает выбранные тяжёлые модули, пока батарея горячая, и запускает их снова, когда она остынет.'},
+      'wifi-watchdog': {t: 'Сторож Wi-Fi', d: 'Каждую минуту проверяет, что телефон всё ещё в вашей сети, и перезапускает Wi-Fi, если связь пропала.'},
+      zram: {t: 'Сжатый swap в ОЗУ (zram)', d: 'Задаёт размер и сжатие zram, чтобы в памяти помещалось больше модулей, прежде чем Android начнёт закрывать приложения.'},
       reboot: {t: 'Перезагрузка по расписанию', d: 'Перезагружает телефон в заданное время, чтобы долго работающий сервер начинал заново.'},
       chroot: {t: 'Запуск модулей через chroot (экспериментально)', d: 'Запускает модули в настоящем chroot вместо proot: быстрее, но модули тогда работают от root на телефоне. Модули, которым нужен System V IPC, остаются на proot.'},
     },
@@ -11386,6 +11402,164 @@ Object.assign(ACT, {
   async rtCpuScan() { await rtPost('root/cpu/scan', {}, ROOT_UI.cpu.copy[rtLocale].scanned); },
 });
 // ---- End root feature: cpu ----
+
+// ---- Root feature: charge-current ----
+ROOT_UI['charge-current'] = {
+  copy: {
+    en: {label: 'Charge current limit (mA)', save: 'Save', scan: 'Scan', scanned: 'Scan finished', noScan: 'Scan the phone to find its charge current control.',
+      none: 'No charge current control was found on this phone.', control: 'Control: {path}', now: 'Set on the phone now: {ma} mA', nowNone: 'Set on the phone now: no limit',
+      recheck: 'While this is on, the limit is checked every {min} minutes and set again if the phone changed it.'},
+    'pt-BR': {label: 'Limite de corrente de carga (mA)', save: 'Salvar', scan: 'Verificar', scanned: 'Verificação concluída', noScan: 'Verifique o telefone para encontrar o controle de corrente de carga.',
+      none: 'Nenhum controle de corrente de carga foi encontrado neste telefone.', control: 'Controle: {path}', now: 'Definido no telefone agora: {ma} mA', nowNone: 'Definido no telefone agora: sem limite',
+      recheck: 'Enquanto isto estiver ligado, o limite é verificado a cada {min} minutos e definido de novo se o telefone o mudar.'},
+    ar: {label: 'حدّ تيار الشحن (mA)', save: 'حفظ', scan: 'فحص', scanned: 'اكتمل الفحص', noScan: 'افحص الهاتف للعثور على ملف التحكم في تيار الشحن.',
+      none: 'لم يُعثر على ملف للتحكم في تيار الشحن في هذا الهاتف.', control: 'ملف التحكم: {path}', now: 'المضبوط على الهاتف الآن: {ma} mA', nowNone: 'المضبوط على الهاتف الآن: بلا حدّ',
+      recheck: 'ما دامت الميزة تعمل، يُفحص الحدّ كل {min} دقيقة ويُضبط مجددًا إذا غيّره الهاتف.'},
+    ru: {label: 'Ограничение тока зарядки (мА)', save: 'Сохранить', scan: 'Сканировать', scanned: 'Сканирование завершено', noScan: 'Просканируйте телефон, чтобы найти управление током зарядки.',
+      none: 'Управление током зарядки на этом телефоне не найдено.', control: 'Файл управления: {path}', now: 'Сейчас на телефоне: {ma} мА', nowNone: 'Сейчас на телефоне: без ограничения',
+      recheck: 'Пока функция включена, ограничение проверяется каждые {min} минут и устанавливается снова, если телефон его изменил.'},
+  },
+  body(f, c) {
+    const st = f.status || {}, ma = f.settings?.ma ?? 1000;
+    const note = !st.scanned ? c.noScan : !st.control ? c.none : '';
+    return `<div class="stack" style="gap:8px"><div class="row" style="gap:8px;flex-wrap:wrap;align-items:flex-end">
+        <label class="grow" style="flex:1 1 160px"><span class="hint">${esc(c.label)}</span>
+          <input type="number" data-rt-cc min="100" max="6000" step="50" value="${esc(ma)}" aria-label="${esc(c.label)}" dir="ltr"></label>
+        <button type="button" class="btn primary sm" data-act="rtCcSave">${esc(c.save)}</button>
+        <button type="button" class="btn sm" data-act="rtCcScan">${esc(c.scan)}</button></div>
+      ${note ? `<div class="hint">${esc(note)}</div>` : ''}
+      ${st.control ? `<div class="hint">${esc(rtFill(c.control, {path: '\u0001'})).replace('\u0001', `<bdi class="mono" dir="ltr" translate="no">${esc(st.control)}</bdi>`)}</div>
+        <div class="hint">${esc(st.currentMa == null ? c.nowNone : rtFill(c.now, {ma: st.currentMa}))}</div>` : ''}
+      ${f.enabled && st.control ? `<div class="hint">${esc(rtFill(c.recheck, {min: Math.round((st.recheckS || 300) / 60)}))}</div>` : ''}</div>`;
+  },
+};
+Object.assign(ACT, {
+  async rtCcSave(b) { await rtPost('root/charge-current', {settings: {ma: Number(b.closest('[data-root-feature]').querySelector('[data-rt-cc]').value)}}, rtCopy.toastSaved); },
+  async rtCcScan() { await rtPost('root/charge-current/scan', {}, (ROOT_UI['charge-current'].copy[rtLocale] || ROOT_UI['charge-current'].copy.en).scanned); },
+});
+// ---- End root feature: charge-current ----
+
+// ---- Root feature: thermal-guard ----
+ROOT_UI['thermal-guard'] = {
+  copy: {
+    en: {high: 'Pause at (°C)', low: 'Start again at (°C)', modules: 'Modules to pause', pick: 'Pick the heavy ones, such as media servers or AI. Their data and settings stay as they are.',
+      noModules: 'No installed module runs a service yet.', temp: 'Battery now: {temp} °C', noTemp: 'The battery temperature is not known yet.', paused: 'Paused because of heat: {list}', save: 'Save'},
+    'pt-BR': {high: 'Pausar em (°C)', low: 'Iniciar de novo em (°C)', modules: 'Módulos a pausar', pick: 'Escolha os pesados, como servidores de mídia ou IA. Os dados e as configurações deles ficam como estão.',
+      noModules: 'Nenhum módulo instalado roda um serviço ainda.', temp: 'Bateria agora: {temp} °C', noTemp: 'A temperatura da bateria ainda não é conhecida.', paused: 'Pausados por causa do calor: {list}', save: 'Salvar'},
+    ar: {high: 'الإيقاف المؤقت عند (°C)', low: 'التشغيل مجددًا عند (°C)', modules: 'الوحدات التي تُوقف مؤقتًا', pick: 'اختر الثقيلة منها، مثل خوادم الوسائط أو الذكاء الاصطناعي. تبقى بياناتها وإعداداتها كما هي.',
+      noModules: 'لا توجد بعد وحدة مثبّتة تشغّل خدمة.', temp: 'البطارية الآن: {temp} °C', noTemp: 'درجة حرارة البطارية غير معروفة بعد.', paused: 'أوقفت مؤقتًا بسبب الحرارة: {list}', save: 'حفظ'},
+    ru: {high: 'Приостановить при (°C)', low: 'Запустить снова при (°C)', modules: 'Какие модули приостанавливать', pick: 'Выберите тяжёлые, например медиасерверы или ИИ. Их данные и настройки не меняются.',
+      noModules: 'Пока ни один установленный модуль не запускает службу.', temp: 'Батарея сейчас: {temp} °C', noTemp: 'Температура батареи пока неизвестна.', paused: 'Приостановлены из-за нагрева: {list}', save: 'Сохранить'},
+  },
+  body(f, c) {
+    const st = f.status || {}, set = f.settings || {}, chosen = new Set(set.modules || []), mods = st.modules || [];
+    const names = Object.fromEntries(mods.map(m => [m.id, m.name]));
+    const paused = (st.paused || []).map(id => names[id] || id);
+    return `<div class="stack" style="gap:8px">
+      <div class="hint">${esc(st.tempC == null ? c.noTemp : rtFill(c.temp, {temp: st.tempC}))}</div>
+      ${paused.length ? notice('warn', esc(rtFill(c.paused, {list: paused.join(', ')}))) : ''}
+      <div class="row" style="gap:8px;flex-wrap:wrap">
+        <label style="flex:1 1 120px"><span class="hint">${esc(c.high)}</span><input type="number" data-rt-tg-high min="30" max="60" step="1" value="${esc(set.high ?? 45)}" dir="ltr"></label>
+        <label style="flex:1 1 120px"><span class="hint">${esc(c.low)}</span><input type="number" data-rt-tg-low min="30" max="60" step="1" value="${esc(set.low ?? 40)}" dir="ltr"></label></div>
+      <fieldset class="field" style="border:0;padding:0;margin:0"><legend class="hint">${esc(c.modules)}</legend>
+        ${mods.length ? `<div class="hint">${esc(c.pick)}</div><div class="stack" style="gap:6px">${mods.map(m => `<label class="check"><input type="checkbox" data-rt-tg-mod value="${esc(m.id)}"${chosen.has(m.id) ? ' checked' : ''}> <bdi translate="no">${esc(m.name)}</bdi></label>`).join('')}</div>`
+          : `<div class="hint">${esc(c.noModules)}</div>`}</fieldset>
+      <div><button type="button" class="btn primary sm" data-act="rtTgSave">${esc(c.save)}</button></div></div>`;
+  },
+};
+Object.assign(ACT, {
+  async rtTgSave(b) {
+    const card = b.closest('[data-root-feature]');
+    const modules = [...card.querySelectorAll('[data-rt-tg-mod]')].filter(i => i.checked).map(i => i.value);
+    await rtPost('root/thermal-guard', {settings: {high: Number(card.querySelector('[data-rt-tg-high]').value), low: Number(card.querySelector('[data-rt-tg-low]').value), modules}}, rtCopy.toastSaved);
+  },
+});
+// ---- End root feature: thermal-guard ----
+
+// ---- Root feature: wifi-watchdog ----
+ROOT_UI['wifi-watchdog'] = {
+  copy: {
+    en: {failures: 'Failed checks in a row before restarting Wi-Fi', target: 'Address to check (empty: your router)', save: 'Save',
+      checked: 'Last check at {time}: {health}', notYet: 'The first check runs about a minute after this is turned on.', restarted: 'Wi-Fi restarted {count} times since the network was last fine, last at {time}.',
+      hotspot: 'Restarting Wi-Fi also drops the phone’s hotspot or repeater for a few seconds.',
+      up: 'connected', wifi_off: 'Wi-Fi is off, so it is left alone', no_address: 'no IP address', no_gateway: 'no router found', unreachable: 'the router did not answer'},
+    'pt-BR': {failures: 'Verificações falhas seguidas antes de reiniciar o Wi-Fi', target: 'Endereço a verificar (vazio: seu roteador)', save: 'Salvar',
+      checked: 'Última verificação às {time}: {health}', notYet: 'A primeira verificação roda cerca de um minuto depois de ligar isto.', restarted: 'Wi-Fi reiniciado {count} vezes desde que a rede esteve bem pela última vez, a última às {time}.',
+      hotspot: 'Reiniciar o Wi-Fi também derruba o ponto de acesso ou o repetidor do telefone por alguns segundos.',
+      up: 'conectado', wifi_off: 'o Wi-Fi está desligado, então fica como está', no_address: 'sem endereço IP', no_gateway: 'nenhum roteador encontrado', unreachable: 'o roteador não respondeu'},
+    ar: {failures: 'عدد مرات الفحص الفاشلة المتتالية قبل إعادة تشغيل Wi-Fi', target: 'العنوان المراد فحصه (فارغ: الراوتر)', save: 'حفظ',
+      checked: 'آخر فحص في {time}: {health}', notYet: 'يجري أول فحص بعد دقيقة تقريبًا من تشغيل الميزة.', restarted: 'أُعيد تشغيل Wi-Fi {count} مرة منذ آخر مرة كانت فيها الشبكة سليمة، آخرها في {time}.',
+      hotspot: 'تؤدي إعادة تشغيل Wi-Fi أيضًا إلى قطع نقطة الاتصال أو المكرّر في الهاتف لبضع ثوانٍ.',
+      up: 'متصل', wifi_off: 'Wi-Fi متوقف، لذا يُترك كما هو', no_address: 'لا يوجد عنوان IP', no_gateway: 'لم يُعثر على راوتر', unreachable: 'لم يستجب الراوتر'},
+    ru: {failures: 'Неудачных проверок подряд до перезапуска Wi-Fi', target: 'Адрес для проверки (пусто: ваш роутер)', save: 'Сохранить',
+      checked: 'Последняя проверка в {time}: {health}', notYet: 'Первая проверка пройдёт примерно через минуту после включения.', restarted: 'Wi-Fi перезапускался {count} раз с тех пор, как сеть последний раз работала, последний раз в {time}.',
+      hotspot: 'Перезапуск Wi-Fi также отключает точку доступа или повторитель телефона на несколько секунд.',
+      up: 'подключено', wifi_off: 'Wi-Fi выключен, поэтому его не трогают', no_address: 'нет IP-адреса', no_gateway: 'роутер не найден', unreachable: 'роутер не ответил'},
+  },
+  body(f, c) {
+    const st = f.status || {}, set = f.settings || {};
+    const line = st.checked && st.health ? rtFill(c.checked, {time: rtTime(st.checked), health: c[st.health] || st.health}) : f.enabled ? c.notYet : '';
+    return `<div class="stack" style="gap:8px">
+      ${line ? `<div class="hint">${esc(line)}</div>` : ''}
+      ${st.restarts ? notice('warn', esc(rtFill(c.restarted, {count: st.restarts, time: rtTime(st.lastRestart)}))) : ''}
+      <div class="row" style="gap:8px;flex-wrap:wrap;align-items:flex-end">
+        <label style="flex:1 1 160px"><span class="hint">${esc(c.failures)}</span><input type="number" data-rt-ww-failures min="2" max="10" step="1" value="${esc(set.failures ?? 3)}" dir="ltr"></label>
+        <label style="flex:1 1 160px"><span class="hint">${esc(c.target)}</span><input type="text" data-rt-ww-target value="${esc(set.target || '')}" placeholder="${esc(st.gateway || '192.168.1.1')}" inputmode="decimal" dir="ltr" translate="no"></label>
+        <button type="button" class="btn primary sm" data-act="rtWwSave">${esc(c.save)}</button></div>
+      <div class="hint">${esc(c.hotspot)}</div></div>`;
+  },
+};
+Object.assign(ACT, {
+  async rtWwSave(b) {
+    const card = b.closest('[data-root-feature]');
+    await rtPost('root/wifi-watchdog', {settings: {failures: Number(card.querySelector('[data-rt-ww-failures]').value), target: card.querySelector('[data-rt-ww-target]').value.trim()}}, rtCopy.toastSaved);
+  },
+});
+// ---- End root feature: wifi-watchdog ----
+
+// ---- Root feature: zram ----
+ROOT_UI.zram = {
+  copy: {
+    en: {size: 'Size (MB, 0 leaves it as it is)', algorithm: 'Compression', leave: 'Leave as it is', swappiness: 'Swappiness (-1 leaves it as it is)', save: 'Save', scan: 'Scan', scanned: 'Scan finished',
+      noScan: 'Scan the phone to see its zram.', none: 'This phone has no zram device.', now: 'Now: {size} MB, {algorithm}, {used} MB in use, swappiness {swappiness}', off: 'Now: zram is not in use as swap.',
+      ram: 'RAM: {free} MB free of {total} MB', resize: 'Changing the size or compression first moves what is in zram back to RAM; it is refused when that would not fit.'},
+    'pt-BR': {size: 'Tamanho (MB, 0 deixa como está)', algorithm: 'Compressão', leave: 'Deixar como está', swappiness: 'Swappiness (-1 deixa como está)', save: 'Salvar', scan: 'Verificar', scanned: 'Verificação concluída',
+      noScan: 'Verifique o telefone para ver a zram dele.', none: 'Este telefone não tem dispositivo zram.', now: 'Agora: {size} MB, {algorithm}, {used} MB em uso, swappiness {swappiness}', off: 'Agora: a zram não está em uso como swap.',
+      ram: 'RAM: {free} MB livres de {total} MB', resize: 'Mudar o tamanho ou a compressão primeiro devolve à RAM o que está na zram; é recusado quando isso não caberia.'},
+    ar: {size: 'الحجم (MB، القيمة 0 تتركه كما هو)', algorithm: 'الضغط', leave: 'تركه كما هو', swappiness: 'Swappiness (القيمة 1- تتركه كما هو)', save: 'حفظ', scan: 'فحص', scanned: 'اكتمل الفحص',
+      noScan: 'افحص الهاتف لرؤية zram الخاصة به.', none: 'لا يحتوي هذا الهاتف على جهاز zram.', now: 'الآن: {size} MB، {algorithm}، {used} MB مستخدمة، swappiness {swappiness}', off: 'الآن: zram غير مستخدمة كمساحة swap.',
+      ram: 'الذاكرة: {free} MB متاحة من {total} MB', resize: 'تغيير الحجم أو الضغط ينقل أولًا محتوى zram إلى الذاكرة؛ ويُرفض إذا لم يتسع لذلك.'},
+    ru: {size: 'Размер (МБ, 0 оставляет как есть)', algorithm: 'Сжатие', leave: 'Оставить как есть', swappiness: 'Swappiness (-1 оставляет как есть)', save: 'Сохранить', scan: 'Сканировать', scanned: 'Сканирование завершено',
+      noScan: 'Просканируйте телефон, чтобы увидеть его zram.', none: 'На этом телефоне нет устройства zram.', now: 'Сейчас: {size} МБ, {algorithm}, используется {used} МБ, swappiness {swappiness}', off: 'Сейчас: zram не используется как swap.',
+      ram: 'ОЗУ: свободно {free} МБ из {total} МБ', resize: 'Изменение размера или сжатия сначала переносит содержимое zram обратно в ОЗУ; если оно не поместится, изменение не выполняется.'},
+  },
+  body(f, c) {
+    const st = f.status || {}, set = f.settings || {}, algos = st.algorithms || [], chosen = set.algorithm || '';
+    const names = chosen && !algos.includes(chosen) ? [...algos, chosen] : algos;
+    const note = !st.scanned ? c.noScan : !st.present ? c.none : '';
+    const now = st.present ? (st.swapOn ? rtFill(c.now, {size: st.sizeMb ?? 0, algorithm: st.algorithm || '?', used: st.usedMb ?? 0, swappiness: st.swappiness ?? '?'}) : c.off) : '';
+    return `<div class="stack" style="gap:8px">
+      ${note ? `<div class="hint">${esc(note)}</div>` : ''}
+      ${now ? `<div class="hint">${esc(now)}</div>` : ''}
+      ${st.memTotalMb ? `<div class="hint">${esc(rtFill(c.ram, {free: st.memAvailableMb ?? 0, total: st.memTotalMb}))}</div>` : ''}
+      <div class="row" style="gap:8px;flex-wrap:wrap;align-items:flex-end">
+        <label style="flex:1 1 140px"><span class="hint">${esc(c.size)}</span><input type="number" data-rt-z-size min="0" max="16384" step="128" value="${esc(set.sizeMb ?? 0)}" dir="ltr"></label>
+        <label style="flex:1 1 140px"><span class="hint">${esc(c.algorithm)}</span><select data-rt-z-algo translate="no"><option value="">${esc(c.leave)}</option>${names.map(a => `<option value="${esc(a)}"${a === chosen ? ' selected' : ''}>${esc(a)}</option>`).join('')}</select></label>
+        <label style="flex:1 1 140px"><span class="hint">${esc(c.swappiness)}</span><input type="number" data-rt-z-swappiness min="-1" max="200" step="1" value="${esc(set.swappiness ?? -1)}" dir="ltr"></label></div>
+      <div class="row" style="gap:8px"><button type="button" class="btn primary sm" data-act="rtZSave">${esc(c.save)}</button>
+        <button type="button" class="btn sm" data-act="rtZScan">${esc(c.scan)}</button></div>
+      <div class="hint">${esc(c.resize)}</div></div>`;
+  },
+};
+Object.assign(ACT, {
+  async rtZSave(b) {
+    const card = b.closest('[data-root-feature]');
+    await rtPost('root/zram', {settings: {sizeMb: Number(card.querySelector('[data-rt-z-size]').value), algorithm: card.querySelector('[data-rt-z-algo]').value,
+      swappiness: Number(card.querySelector('[data-rt-z-swappiness]').value)}}, rtCopy.toastSaved);
+  },
+  async rtZScan() { await rtPost('root/zram/scan', {}, (ROOT_UI.zram.copy[rtLocale] || ROOT_UI.zram.copy.en).scanned); },
+});
+// ---- End root feature: zram ----
 
 // ---- Root feature: reboot ----
 ROOT_UI.reboot = {

@@ -692,7 +692,7 @@ function nextRun(s) {
 
 // ---- Root features (Root.kt) ----
 /** Same ids and order as RootFeatures.all. */
-const ROOT_FEATURE_IDS = ['keep-alive', 'ports', 'repeater-routing', 'disks', 'cpu', 'reboot', 'chroot'];
+const ROOT_FEATURE_IDS = ['keep-alive', 'ports', 'repeater-routing', 'disks', 'cpu', 'charge-current', 'thermal-guard', 'wifi-watchdog', 'zram', 'reboot', 'chroot'];
 /**
  * Per-feature mock behaviour, filled in by each feature's block below: {settings(posted, current) -> next (throw
  * {code: 400, slug, message} to reject), status(p, feature) -> object, apply(p, feature) -> outcome (optional, default ok),
@@ -808,6 +808,78 @@ ROOT_MOCK.cpu = {
   action(p, f, name) { if (name !== 'scan') return null; f.scanned = Math.floor(now() / 1000); return {ok: true, code: 'ok'}; },
 };
 // ---- End root mock: cpu ----
+
+// ---- Root mock: charge-current ----
+// A POCO C65-like MediaTek charger: chg1_current, read back in decimal microamps, "no limit" until set.
+const rootInvalid = (slug, message) => { throw Object.assign(new Error(message), {code: 400, slug}); };
+ROOT_MOCK['charge-current'] = {
+  settings(posted, current) {
+    const ma = 'ma' in posted ? posted.ma : current.ma ?? 1000;
+    if (!Number.isInteger(ma) || ma < 100 || ma > 6000) rootInvalid('invalid_ma', 'The limit is 100 to 6000 mA');
+    return {ma};
+  },
+  status: (p, f) => f.scanned ? {control: '/sys/devices/platform/charger/chg1_current', format: 'hex', currentMa: f.enabled ? f.settings.ma ?? 1000 : null,
+    scanned: f.scanned, appliedMa: f.enabled ? f.settings.ma ?? 1000 : null, recheckS: 300} : {control: null, format: null, currentMa: null, scanned: 0, appliedMa: null, recheckS: 300},
+  apply(p, f) { f.scanned = Math.floor(now() / 1000); return {ok: true, code: 'ok', detail: ''}; },
+  action(p, f, name) { if (name !== 'scan') return null; f.scanned = Math.floor(now() / 1000); return {ok: true, code: 'ok'}; },
+};
+// ---- End root mock: charge-current ----
+
+// ---- Root mock: thermal-guard ----
+// Same rules as RootThermalGuardCore; the battery sits at 41.5 °C, so nothing is paused unless "high" is set below that.
+ROOT_MOCK['thermal-guard'] = {
+  settings(posted, current) {
+    const high = 'high' in posted ? posted.high : current.high ?? 45, low = 'low' in posted ? posted.low : current.low ?? 40;
+    for (const t of [high, low]) if (!Number.isInteger(t) || t < 30 || t > 60) rootInvalid('invalid_temp', 'Temperatures are whole degrees from 30 to 60 °C');
+    if (high - low < 3) rootInvalid('invalid_band', 'Resume at least 3 °C below the pause temperature');
+    const modules = 'modules' in posted ? posted.modules : current.modules || [];
+    if (!Array.isArray(modules) || modules.some(m => typeof m !== 'string' || !/^[a-z0-9][a-z0-9._-]{0,63}$/.test(m))) rootInvalid('invalid_modules', 'modules is a list of module ids');
+    return {high, low, modules: [...new Set(modules)]};
+  },
+  status(p, f) {
+    const modules = (p.apps || []).filter(a => a.installed && a.def?.services?.length).map(a => ({id: a.def.id, name: a.def.name}));
+    const temp = 41.5, hot = f.enabled && temp >= (f.settings.high ?? 45);
+    return {high: f.settings.high ?? 45, low: f.settings.low ?? 40, tempC: temp, paused: hot ? (f.settings.modules || []).filter(id => modules.some(m => m.id === id)) : [],
+      since: hot ? Math.floor(now() / 1000) : 0, modules, running: f.enabled};
+  },
+};
+// ---- End root mock: thermal-guard ----
+
+// ---- Root mock: wifi-watchdog ----
+ROOT_MOCK['wifi-watchdog'] = {
+  settings(posted, current) {
+    const failures = 'failures' in posted ? posted.failures : current.failures ?? 3;
+    if (!Number.isInteger(failures) || failures < 2 || failures > 10) rootInvalid('invalid_failures', 'Failed checks before a restart is 2 to 10');
+    const target = 'target' in posted ? String(posted.target).trim() : current.target || '';
+    if (target && !/^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/.test(target)) rootInvalid('invalid_target', 'The address to check is an IPv4 address, or empty for the gateway');
+    return {failures, target, iface: current.iface || 'wlan0'};
+  },
+  status: (p, f) => ({iface: 'wlan0', health: f.enabled ? 'up' : null, address: '192.168.1.23', gateway: '192.168.1.1', target: f.settings.target || '192.168.1.1',
+    failures: 0, threshold: f.settings.failures ?? 3, restarts: 0, lastRestart: 0, nextAllowed: 0, checked: f.enabled ? Math.floor(now() / 1000) : 0, checkS: 60, running: f.enabled}),
+};
+// ---- End root mock: wifi-watchdog ----
+
+// ---- Root mock: zram ----
+ROOT_MOCK.zram = {
+  settings(posted, current) {
+    const sizeMb = 'sizeMb' in posted ? posted.sizeMb : current.sizeMb ?? 0;
+    if (!Number.isInteger(sizeMb) || (sizeMb !== 0 && (sizeMb < 128 || sizeMb > 16384))) rootInvalid('invalid_size', 'The size is 128 to 16384 MB, or 0 to leave it');
+    const algorithm = 'algorithm' in posted ? String(posted.algorithm).trim() : current.algorithm || '';
+    if (algorithm && !/^[a-z0-9-]{1,24}$/.test(algorithm)) rootInvalid('invalid_algorithm', 'Unknown compression algorithm');
+    const swappiness = 'swappiness' in posted ? posted.swappiness : current.swappiness ?? -1;
+    if (!Number.isInteger(swappiness) || swappiness < -1 || swappiness > 200) rootInvalid('invalid_swappiness', 'Swappiness is 0 to 200, or -1 to leave it');
+    return {sizeMb, algorithm, swappiness};
+  },
+  status(p, f) {
+    if (!f.scanned) return {present: false, sizeMb: null, algorithm: null, algorithms: [], swappiness: null, usedMb: null, swapOn: false, memTotalMb: null, memAvailableMb: null, scanned: 0};
+    const s = f.enabled ? f.settings : {};
+    return {present: true, sizeMb: s.sizeMb || 3072, algorithm: s.algorithm || 'lzo-rle', algorithms: ['lzo', 'lzo-rle', 'lz4'], swappiness: s.swappiness >= 0 ? s.swappiness : 100,
+      usedMb: 512, swapOn: true, memTotalMb: 3736, memAvailableMb: 1172, scanned: f.scanned};
+  },
+  apply(p, f) { f.scanned = Math.floor(now() / 1000); return {ok: true, code: 'ok', detail: ''}; },
+  action(p, f, name) { if (name !== 'scan') return null; f.scanned = Math.floor(now() / 1000); return {ok: true, code: 'ok'}; },
+};
+// ---- End root mock: zram ----
 
 // ---- Root mock: reboot ----
 ROOT_MOCK.reboot = {

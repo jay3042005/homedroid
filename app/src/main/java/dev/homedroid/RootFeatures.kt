@@ -16,6 +16,14 @@ object RootFeatures {
 
         RootCpu,
 
+        RootChargeCurrent,
+
+        RootThermalGuard,
+
+        RootWifiWatchdog,
+
+        RootZram,
+
         RootReboot,
 
         RootChroot,

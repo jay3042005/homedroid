@@ -235,12 +235,12 @@ class BatteryGuardCoreTest {
 
     @Test fun theScriptsAreQuotedForTheRootShell() {
         val slate = BatteryGuardCore.CHARGE_CONTROLS[0]
-        assertEquals("printf '%s\\n' '1' > '/sys/class/power_supply/battery/batt_slate_mode'", BatteryGuardCore.writeScript(slate, Action.OFF))
-        assertEquals("printf '%s\\n' '0' > '/sys/class/power_supply/battery/batt_slate_mode'", BatteryGuardCore.writeScript(slate, Action.ON))
+        assertEquals("printf '%s\\n' '1' 2>/dev/null > '/sys/class/power_supply/battery/batt_slate_mode' || [ \"\$(cat '/sys/class/power_supply/battery/batt_slate_mode' 2>/dev/null)\" = '1' ]", BatteryGuardCore.writeScript(slate, Action.OFF))
+        assertEquals("printf '%s\\n' '0' 2>/dev/null > '/sys/class/power_supply/battery/batt_slate_mode' || [ \"\$(cat '/sys/class/power_supply/battery/batt_slate_mode' 2>/dev/null)\" = '0' ]", BatteryGuardCore.writeScript(slate, Action.ON))
         val mtk = BatteryGuardCore.CHARGE_CONTROLS.last()
-        assertEquals("printf '%s\\n' '0 1' > '/proc/mtk_battery_cmd/current_cmd'", BatteryGuardCore.writeScript(mtk, Action.OFF))
+        assertTrue(BatteryGuardCore.writeScript(mtk, Action.OFF).startsWith("printf '%s\\n' '0 1' 2>/dev/null > '/proc/mtk_battery_cmd/current_cmd' || "))
         val odd = BatteryGuardCore.ChargeControl("/sys/it's", "a'b", "c")
-        assertEquals("printf '%s\\n' 'a'\\''b' > '/sys/it'\\''s'", BatteryGuardCore.writeScript(odd, Action.OFF))
+        assertTrue(BatteryGuardCore.writeScript(odd, Action.OFF).startsWith("printf '%s\\n' 'a'\\''b' 2>/dev/null > '/sys/it'\\''s' || "))
         val detect = BatteryGuardCore.detectScript().lines()
         assertEquals(BatteryGuardCore.CHARGE_CONTROLS.size, detect.size)
         assertEquals("if [ -e '/sys/class/power_supply/battery/batt_slate_mode' ]; then echo '/sys/class/power_supply/battery/batt_slate_mode'; fi", detect[0])

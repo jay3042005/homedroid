@@ -28,4 +28,22 @@ class PausedAppsTest {
         }
         assertFalse(PausedApps.contains("adguard"))
     }
+
+    @Test fun aHoldLastsUntilReleasedAndOutlivesAJob() {
+        assertTrue(PausedApps.hold("heat", listOf("jellyfin", "ollama")))
+        assertFalse(PausedApps.hold("heat", listOf("ollama", "jellyfin")))
+        assertTrue(PausedApps.contains("jellyfin"))
+        // An update of a held app ends without starting it.
+        PausedApps.during(listOf("jellyfin")) { }
+        assertTrue(PausedApps.contains("jellyfin"))
+        assertEquals(setOf("jellyfin", "ollama"), PausedApps.snapshot())
+        assertTrue(PausedApps.hold("heat", listOf("ollama")))
+        assertFalse(PausedApps.contains("jellyfin"))
+        assertEquals(setOf("ollama"), PausedApps.heldBy("heat"))
+        assertTrue(PausedApps.release("heat"))
+        assertFalse(PausedApps.release("heat"))
+        assertTrue(PausedApps.snapshot().isEmpty())
+        assertFalse(PausedApps.hold("heat", emptyList()))
+        assertTrue(PausedApps.heldBy("heat").isEmpty())
+    }
 }

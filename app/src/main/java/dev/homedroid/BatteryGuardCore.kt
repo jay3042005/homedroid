@@ -123,9 +123,16 @@ object BatteryGuardCore {
         else -> if (allowed == null) Action.ON else null
     }
 
-    /** The script that writes [action]'s value to [control]. Quoted for the root shell. */
-    fun writeScript(control: ChargeControl, action: Action): String =
-        "printf '%s\\n' ${RootCore.quote(control.value(action))} > ${RootCore.quote(control.path)}"
+    /**
+     * The script that writes [action]'s value to [control]. Quoted for the root shell. Some kernels
+     * take the value but still report an error on the write (MediaTek's `battery/input_suspend` on
+     * Helio G85 phones returns an uninitialised status), so a write that failed still counts when
+     * the file reads back as the value.
+     */
+    fun writeScript(control: ChargeControl, action: Action): String {
+        val v = RootCore.quote(control.value(action)); val f = RootCore.quote(control.path)
+        return "printf '%s\\n' $v 2>/dev/null > $f || [ \"\$(cat $f 2>/dev/null)\" = $v ]"
+    }
 
     /** The script that prints which of the known control files exist on this phone, one per line. */
     fun detectScript(): String = CHARGE_CONTROLS.joinToString("\n") { "if [ -e ${RootCore.quote(it.path)} ]; then echo ${RootCore.quote(it.path)}; fi" }
