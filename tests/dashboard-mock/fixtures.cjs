@@ -692,7 +692,7 @@ function nextRun(s) {
 
 // ---- Root features (Root.kt) ----
 /** Same ids and order as RootFeatures.all. */
-const ROOT_FEATURE_IDS = ['keep-alive', 'ports', 'repeater-routing', 'disks', 'cpu', 'charge-current', 'thermal-guard', 'wifi-watchdog', 'zram', 'reboot', 'chroot'];
+const ROOT_FEATURE_IDS = ['keep-alive', 'ports', 'repeater-routing', 'disks', 'cpu', 'charge-current', 'thermal-guard', 'wifi-watchdog', 'zram', 'root-updates', 'reboot', 'chroot'];
 /**
  * Per-feature mock behaviour, filled in by each feature's block below: {settings(posted, current) -> next (throw
  * {code: 400, slug, message} to reject), status(p, feature) -> object, apply(p, feature) -> outcome (optional, default ok),
@@ -880,6 +880,13 @@ ROOT_MOCK.zram = {
   action(p, f, name) { if (name !== 'scan') return null; f.scanned = Math.floor(now() / 1000); return {ok: true, code: 'ok'}; },
 };
 // ---- End root mock: zram ----
+
+// ---- Root mock: root-updates ----
+ROOT_MOCK['root-updates'] = {
+  settings: (posted, current) => current,
+  status: (p, f) => ({active: !!f.enabled}),
+};
+// ---- End root mock: root-updates ----
 
 // ---- Root mock: reboot ----
 ROOT_MOCK.reboot = {

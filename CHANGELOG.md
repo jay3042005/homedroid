@@ -3,10 +3,14 @@
 What changed in each Homedroid release, newest first. Each release also has fuller notes in
 [`docs/releases`](docs/releases) and on the [releases page](https://github.com/sudiptacmd/homedroid/releases).
 
-## Unreleased
+## 2.0.2
 
 - New root features: charge current limit, thermal guard (pauses chosen modules while the battery is hot), Wi-Fi watchdog and zram size/compression/swappiness. Battery guard's Root control now counts a write that reads back right, for MediaTek kernels that report a false error.
+- New root feature: install Homedroid's own updates as root (`pm install`), with no tap on the phone.
+- Updates and the AI runtime come from jay3042005/homedroid, whose releases are signed with its own key.
 - New module: Node-RED (`nodered/node-red:5.0.10-minimal`, port 1880), with an admin login set up before the port opens and telemetry off.
+
+See the [2.0.2 release notes](docs/releases/v2.0.2.md).
 
 ## 2.0.1
 

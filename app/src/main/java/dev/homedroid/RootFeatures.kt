@@ -24,6 +24,8 @@ object RootFeatures {
 
         RootZram,
 
+        RootUpdates,
+
         RootReboot,
 
         RootChroot,

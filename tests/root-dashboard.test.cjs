@@ -15,7 +15,7 @@ const ctx = vm.createContext({});
 vm.runInContext(html.slice(a, b) + `\nthis.api = {${names(html.slice(a, b))}};`, ctx);
 const H = ctx.api, plain = x => JSON.parse(JSON.stringify(x));
 const COPY = H.rootCopy, EN = COPY.en, LOCALES = ['en', 'pt-BR', 'ar', 'ru'];
-const FEATURES = ['keep-alive', 'ports', 'repeater-routing', 'disks', 'cpu', 'charge-current', 'thermal-guard', 'wifi-watchdog', 'zram', 'reboot', 'chroot'];
+const FEATURES = ['keep-alive', 'ports', 'repeater-routing', 'disks', 'cpu', 'charge-current', 'thermal-guard', 'wifi-watchdog', 'zram', 'root-updates', 'reboot', 'chroot'];
 const placeholders = text => [...String(text).matchAll(/\{(\w+)\}/g)].map(m => m[1]).sort().join(',');
 
 /** Same keys and placeholders in every locale, nested objects included. */

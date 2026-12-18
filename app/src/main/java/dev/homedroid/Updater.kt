@@ -27,7 +27,7 @@ import java.net.URL
  * Android 12 and later once Homedroid itself installed the version being replaced.
  */
 object Updater {
-    private const val REPO = "sudiptacmd/homedroid"
+    private const val REPO = UpdateSource.REPO
     private const val CHANNEL = "updates"
     private const val NOTIFICATION_ID = 2
     private const val CHECK_EVERY_MS = 6 * 3600_000L
@@ -43,6 +43,8 @@ object Updater {
     @Volatile private var checkError: String? = null
     /** Whether the install in flight asked Android for no prompt, so a prompt that still comes can be explained. */
     @Volatile private var silentRequested = false
+    /** Why the last install as root failed and Android's installer was used instead (see [RootUpdates]). */
+    @Volatile private var rootError: String? = null
 
     fun json(ctx: Context, refresh: Boolean): JSONObject {
         if (refresh || System.currentTimeMillis() - checkedAt > CHECK_EVERY_MS) check(ctx)
@@ -71,6 +73,8 @@ object Updater {
             .put("autoUpdate", cfg.appAutoUpdate)
             .put("confirmReason", if (state == "confirm") UpdaterCore.confirmReason(silentRequested) else JSONObject.NULL)
             .put("modulesAuto", cfg.modulesAutoUpdate.toJson())
+            .put("rootInstall", RootUpdates.active(ctx))
+            .put("rootError", rootError ?: JSONObject.NULL)
     }
 
     /** Intent extra that makes [MainActivity] show the install-updates disclosure and then Android's setting. */
@@ -255,6 +259,20 @@ object Updater {
         val ours = (if (Build.VERSION.SDK_INT >= 28) mine.signingInfo?.apkContentsSigners else mine.signatures)
             .orEmpty().map { it.toCharsString() }.toSet()
         if (!UpdaterCore.sameSigners(theirs, ours)) throw IOException("That APK is signed with a different key (a debug build?), so it can't update this install")
+
+        // With the "Install updates as root" root feature on, pm installs the checked APK without a tap.
+        // If that fails, Android's installer below takes over, as without the feature.
+        rootError = null
+        if (RootUpdates.active(ctx)) {
+            Config(ctx).resumeAfterUpdate = ServerService.running
+            val err = RootUpdates.install(ctx, apk)
+            if (err == null) {
+                apk.delete()
+                state = "idle"
+                return
+            }
+            rootError = err
+        }
 
         val installer = pm.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {

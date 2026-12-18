@@ -10,7 +10,7 @@ const {createMockServer} = require('./dashboard-mock/server.cjs');
 const html = fs.readFileSync('app/src/main/assets/dashboard.html', 'utf8').replace(/\r\n/g, '\n');
 
 const LOCALES = ['en', 'pt-BR', 'ar', 'ru'];
-const IDS = ['charge-current', 'thermal-guard', 'wifi-watchdog', 'zram'];
+const IDS = ['charge-current', 'thermal-guard', 'wifi-watchdog', 'zram', 'root-updates'];
 const placeholders = text => [...String(text).matchAll(/\{(\w+)\}/g)].map(m => m[1]).sort().join(',');
 const plain = x => JSON.parse(JSON.stringify(x));
 
@@ -123,7 +123,7 @@ test('zram: shows size, compression and RAM, offers the kernel\'s algorithms and
   assert.ok(card(await page('zram', {status: {scanned: 5, present: false}}), 'zram').includes('This phone has no zram device.'));
 });
 
-test('mock: the four features validate their settings and report status', async t => {
+test('mock: the new features validate their settings and report status', async t => {
   const r = await mock(t);
   await r('root', 'POST', {enabled: true});
   const f = (await r('root')).data.features;
@@ -146,4 +146,21 @@ test('mock: the four features validate their settings and report status', async 
   assert.equal((await r('root/zram/scan', 'POST', {})).data.features.zram.status.present, true);
   const z = (await r('root/zram', 'POST', {enabled: true, settings: {sizeMb: 2048, algorithm: 'lz4', swappiness: 80}})).data.features.zram;
   assert.equal(z.status.sizeMb, 2048); assert.equal(z.status.algorithm, 'lz4'); assert.equal(z.status.swappiness, 80);
+});
+
+test('root-updates: names the feature and explains it in every language; the mock turns it on and off', async t => {
+  for (const language of LOCALES) {
+    const p = await page('root-updates', {status: {active: true}}, {language});
+    const c = card(p, 'root-updates');
+    assert.ok(c.length > 0, language);
+    assert.ok(c.includes('class="hint"'), language);
+  }
+  const call = await mock(t);
+  await call('root', 'POST', {enabled: true});
+  let r = await call('root/root-updates', 'POST', {enabled: true});
+  assert.equal(r.status, 200);
+  assert.equal(r.data.features['root-updates'].enabled, true);
+  assert.equal(r.data.features['root-updates'].status.active, true);
+  r = await call('root/root-updates', 'POST', {enabled: false});
+  assert.equal(r.data.features['root-updates'].status.active, false);
 });

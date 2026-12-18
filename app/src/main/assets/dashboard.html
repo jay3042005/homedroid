@@ -10981,6 +10981,7 @@ const rootCopy = {
       'thermal-guard': {t: 'Thermal guard', d: 'Pauses the heavy modules you pick while the battery is hot, and starts them again once it has cooled down.'},
       'wifi-watchdog': {t: 'Wi-Fi watchdog', d: 'Checks every minute that the phone is still on your network, and restarts Wi-Fi when it has dropped off.'},
       zram: {t: 'Compressed RAM swap (zram)', d: 'Sets the size and compression of zram, so more modules fit in memory before Android starts closing apps.'},
+      'root-updates': {t: 'Install updates as root', d: 'Installs Homedroid’s own updates with root, so Android never asks for a tap on the phone.'},
       reboot: {t: 'Scheduled reboot', d: 'Restarts the phone at a set time so a long-running server starts fresh.'},
       chroot: {t: 'Run modules with chroot (experimental)', d: 'Runs modules in a real chroot instead of proot: faster, but modules then run as root on the phone. Modules that need System V IPC stay on proot.'},
     },
@@ -11010,6 +11011,7 @@ const rootCopy = {
       'thermal-guard': {t: 'Proteção térmica', d: 'Pausa os módulos pesados que você escolher enquanto a bateria está quente e os inicia de novo quando ela esfria.'},
       'wifi-watchdog': {t: 'Vigia do Wi-Fi', d: 'Verifica a cada minuto se o telefone ainda está na sua rede e reinicia o Wi-Fi quando ele caiu.'},
       zram: {t: 'Swap comprimido na RAM (zram)', d: 'Define o tamanho e a compressão da zram, para caberem mais módulos na memória antes de o Android começar a fechar apps.'},
+      'root-updates': {t: 'Instalar atualizações como root', d: 'Instala as atualizações do próprio Homedroid com root, para o Android nunca pedir um toque no telefone.'},
       reboot: {t: 'Reinício agendado', d: 'Reinicia o celular num horário definido para um servidor que roda há muito tempo recomeçar limpo.'},
       chroot: {t: 'Rodar módulos com chroot (experimental)', d: 'Roda os módulos num chroot real em vez do proot: mais rápido, mas os módulos passam a rodar como root no celular. Módulos que precisam de System V IPC continuam no proot.'},
     },
@@ -11039,6 +11041,7 @@ const rootCopy = {
       'thermal-guard': {t: 'الحماية الحرارية', d: 'يوقف مؤقتًا الوحدات الثقيلة التي تختارها ما دامت البطارية ساخنة، ويعيد تشغيلها بعد أن تبرد.'},
       'wifi-watchdog': {t: 'مراقب Wi-Fi', d: 'يتحقق كل دقيقة من أن الهاتف ما زال متصلًا بشبكتك، ويعيد تشغيل Wi-Fi إذا انقطع.'},
       zram: {t: 'Swap مضغوطة في الذاكرة (zram)', d: 'يضبط حجم zram وطريقة ضغطها، لتتسع الذاكرة لوحدات أكثر قبل أن يبدأ Android بإغلاق التطبيقات.'},
+      'root-updates': {t: 'تثبيت التحديثات بصلاحيات root', d: 'يثبّت تحديثات Homedroid نفسه بصلاحيات root، فلا يطلب Android أي لمسة على الهاتف.'},
       reboot: {t: 'إعادة تشغيل مجدولة', d: 'يعيد تشغيل الهاتف في وقت محدد ليبدأ الخادم الذي يعمل طويلًا من جديد.'},
       chroot: {t: 'تشغيل الوحدات عبر chroot (تجريبي)', d: 'يشغّل الوحدات في chroot حقيقي بدل proot: أسرع، لكن الوحدات تعمل حينها بصلاحية الروت على الهاتف. تبقى الوحدات التي تحتاج System V IPC على proot.'},
     },
@@ -11068,6 +11071,7 @@ const rootCopy = {
       'thermal-guard': {t: 'Защита от перегрева', d: 'Приостанавливает выбранные тяжёлые модули, пока батарея горячая, и запускает их снова, когда она остынет.'},
       'wifi-watchdog': {t: 'Сторож Wi-Fi', d: 'Каждую минуту проверяет, что телефон всё ещё в вашей сети, и перезапускает Wi-Fi, если связь пропала.'},
       zram: {t: 'Сжатый swap в ОЗУ (zram)', d: 'Задаёт размер и сжатие zram, чтобы в памяти помещалось больше модулей, прежде чем Android начнёт закрывать приложения.'},
+      'root-updates': {t: 'Устанавливать обновления через root', d: 'Устанавливает обновления самого Homedroid через root, чтобы Android не просил нажать на телефоне.'},
       reboot: {t: 'Перезагрузка по расписанию', d: 'Перезагружает телефон в заданное время, чтобы долго работающий сервер начинал заново.'},
       chroot: {t: 'Запуск модулей через chroot (экспериментально)', d: 'Запускает модули в настоящем chroot вместо proot: быстрее, но модули тогда работают от root на телефоне. Модули, которым нужен System V IPC, остаются на proot.'},
     },
@@ -11560,6 +11564,19 @@ Object.assign(ACT, {
   async rtZScan() { await rtPost('root/zram/scan', {}, (ROOT_UI.zram.copy[rtLocale] || ROOT_UI.zram.copy.en).scanned); },
 });
 // ---- End root feature: zram ----
+// ---- Root feature: root-updates ----
+ROOT_UI['root-updates'] = {
+  copy: {
+    en: {hint: 'Updates are still checked as before: same app, newer version, same signing key. To get them without opening the dashboard, also turn on “Install app updates without asking” and “Check for app updates daily and install them” in Updates.'},
+    'pt-BR': {hint: 'As atualizações continuam a ser verificadas como antes: mesma app, versão mais nova, mesma chave de assinatura. Para recebê-las sem abrir o painel, ative também “Instalar atualizações do app sem perguntar” e “Verificar atualizações do app todo dia e instalá-las” em Atualizações.'},
+    ar: {hint: 'تبقى التحديثات تُفحص كما في السابق: التطبيق نفسه، وإصدار أحدث، ومفتاح التوقيع نفسه. لتصلك دون فتح لوحة التحكم، فعّل أيضًا «تثبيت تحديثات التطبيق دون سؤال» و«التحقق من تحديثات التطبيق يوميًا وتثبيتها» في التحديثات.'},
+    ru: {hint: 'Обновления проверяются как раньше: то же приложение, более новая версия, тот же ключ подписи. Чтобы получать их, не открывая панель, включите также «Устанавливать обновления приложения без запроса» и «Проверять обновления приложения каждый день и устанавливать их» в разделе «Обновления».'},
+  },
+  body(f, c) {
+    return `<div class="hint">${esc(c.hint)}</div>`;
+  },
+};
+// ---- End root feature: root-updates ----
 
 // ---- Root feature: reboot ----
 ROOT_UI.reboot = {
