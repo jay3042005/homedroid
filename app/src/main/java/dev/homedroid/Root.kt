@@ -93,7 +93,10 @@ class Root private constructor(context: Context) {
         try {
             worker.execute {
                 val s = connect() ?: return@execute
-                for (f in features) if (cfg.rootFeatureEnabled(f.id)) applyOne(s, f)
+                for (f in features) if (cfg.rootFeatureEnabled(f.id)) {
+                    val o = applyOne(s, f)
+                    if (!o.ok && f.disableOnApplyFailure && o.code == "failed") cfg.setRootFeatureEnabled(f.id, false)
+                }
             }
         } catch (_: Exception) {}
     }
@@ -186,8 +189,8 @@ class Root private constructor(context: Context) {
                     else -> null
                 }
             }
-            // A phone that can't do it at all keeps the switch off, so it isn't retried on every refresh.
-            if (on && o?.code == "unsupported") cfg.setRootFeatureEnabled(f.id, false)
+            // A phone that can't do it at all, or a feature whose write the kernel rejected, keeps the switch off.
+            if (on && o != null && !o.ok && (o.code == "unsupported" || (f.disableOnApplyFailure && o.code == "failed"))) cfg.setRootFeatureEnabled(f.id, false)
             val out = json()
             if (o != null && !o.ok) return Response.json(out.put("error", o.detail.ifEmpty { o.code }).put("code", o.code), 502)
             return Response.json(out)

@@ -87,8 +87,82 @@ object RootChargeCurrentCore {
     /** Whether the read-back [value] means [microamps] was taken. */
     fun matches(format: Format, value: Long?, microamps: Long): Boolean = when {
         value == null -> false
-        format == Format.HEX_UA && (microamps < 0 || microamps >= UNLIMITED_U32) -> value == UNLIMITED_U32 || value == -1L
+        microamps < 0 || microamps >= UNLIMITED_U32 -> value == UNLIMITED_U32 || value == -1L
         else -> value == microamps
+    }
+
+    fun other(format: Format): Format = when (format) {
+        Format.DECIMAL_UA -> Format.HEX_UA
+        Format.HEX_UA -> Format.DECIMAL_UA
+    }
+
+    /** Whether [value] means "no limit" on either format. */
+    fun isUnlimited(value: Long?): Boolean = value != null && (value < 0 || value >= UNLIMITED_U32)
+
+    /** Whether two read-backs mean the same limit ("no limit" is 4294967295 or -1 depending on how the kernel prints it). */
+    fun sameValue(a: Long?, b: Long?): Boolean = when {
+        a == null || b == null -> false
+        isUnlimited(a) || isUnlimited(b) -> isUnlimited(a) && isUnlimited(b)
+        else -> a == b
+    }
+
+    /**
+     * Formats to try, in order, when applying [microamps]. Once [learned] is true the saved format
+     * is the only one written (a confirmed format is not swapped on a failed write); before that
+     * decimal goes first, because writing a hex string to a decimal kernel fails its parser and
+     * MediaTek's `chg1_current` stores 0 on a parse error, while a decimal string read as hex is
+     * merely a higher limit the charger clamps.
+     */
+    fun writeOrder(preferred: Format, learned: Boolean): List<Format> =
+        if (learned) listOf(preferred) else listOf(Format.DECIMAL_UA, Format.HEX_UA)
+
+    /** What a decimal string for [microamps] reads back as when a kernel parses it as hexadecimal. */
+    fun hexMisparse(microamps: Long): Long? {
+        if (microamps < 0) return null
+        val v = microamps.toString().toLongOrNull(16) ?: return null
+        return if (v in 0..UNLIMITED_U32) v else null
+    }
+
+    /** What a hex string for [microamps] reads back as when a kernel parses it as decimal (null when it has letters). */
+    fun decimalMisparseOfHex(microamps: Long): Long? {
+        if (microamps < 0 || microamps >= UNLIMITED_U32) return null
+        val v = encode(Format.HEX_UA, microamps).toLongOrNull(10) ?: return null
+        return if (v in 0..UNLIMITED_U32) v else null
+    }
+
+    /** Whether a write of [microamps] in [format] that read back [back] should be retried in the other format. */
+    fun shouldTryNext(format: Format, back: Long?, target: Long): Boolean {
+        if (back == null || matches(format, back, target)) return false
+        // A zero read-back for a positive target means the parser rejected the value or the kernel
+        // zeroed it; try the other encoding even if it was already zero before.
+        if (back == 0L && !sameValue(target, 0L)) return true
+        return when (format) {
+            Format.DECIMAL_UA -> back == hexMisparse(target)
+            Format.HEX_UA -> back != 0L && back == decimalMisparseOfHex(target)
+        }
+    }
+
+    /** The value to put back: 0 µA is a broken/disabled limit, so restore "no limit" instead. */
+    fun restoreValue(value: Long?): Long = if (value == null || value == 0L) UNLIMITED_U32 else value
+
+    /** Formats to try when putting the previous value back after every apply attempt failed. */
+    fun restoreOrder(preferred: Format, tried: List<Pair<Format, Long?>>, target: Long): List<Format> {
+        if (tried.isEmpty()) return listOf(preferred, other(preferred))
+        if (tried.size == 1) {
+            val only = tried[0].first
+            return listOf(only, other(only))
+        }
+        val dec = tried.firstOrNull { it.first == Format.DECIMAL_UA }?.second
+        val hex = tried.firstOrNull { it.first == Format.HEX_UA }?.second
+        // Decimal read back as hex: the kernel parses hexadecimal.
+        if (dec != null && dec == hexMisparse(target)) return listOf(Format.HEX_UA, Format.DECIMAL_UA)
+        // Hex read back as decimal: the kernel parses decimal.
+        if (hex != null && hex == decimalMisparseOfHex(target)) return listOf(Format.DECIMAL_UA, Format.HEX_UA)
+        // Hex zeroed the control: the decimal parser is the likely one.
+        if (hex != null && hex == 0L) return listOf(Format.DECIMAL_UA, Format.HEX_UA)
+        // Decimal zeroed it while hex stored something: the hex parser is the likely one.
+        if (dec != null && dec == 0L && hex != null && hex != 0L) return listOf(Format.HEX_UA, Format.DECIMAL_UA)
+        return listOf(preferred, other(preferred))
     }
 
     /** Writes [microamps] to [path] and prints `HD_CC_SET <value read back>`. */
@@ -100,17 +174,18 @@ object RootChargeCurrentCore {
     /** The value read back by [writeScript]; null when nothing could be read. */
     fun parseSet(output: String): Long? = output.lines().firstNotNullOfOrNull { Regex("^HD_CC_SET (-?\\d+)$").find(it.trim())?.groupValues?.get(1)?.toLongOrNull() }
 
-    /** What was there before the first change: one control and its value. */
-    class Previous(val path: String, val format: Format, val value: Long)
+    /** What was there before the first change: one control and its value. [detected] says [format] was confirmed by a write. */
+    class Previous(val path: String, val format: Format, val value: Long, val detected: Boolean = false)
 
-    fun previousJson(p: Previous): String = JSONObject().put("path", p.path).put("format", p.format.id).put("value", p.value).toString()
+    fun previousJson(p: Previous): String = JSONObject().put("path", p.path).put("format", p.format.id).put("value", p.value).put("detected", p.detected).toString()
 
     fun parsePrevious(text: String): Previous? = try {
         val j = JSONObject(text)
         val path = j.getString("path")
         val format = Format.of(j.getString("format"))
-        if (!validPath(path) || format == null || !j.has("value")) null else Previous(path, format, j.getLong("value"))
+        if (!validPath(path) || format == null || !j.has("value")) null else Previous(path, format, j.getLong("value"), j.optBoolean("detected", false))
     } catch (_: Exception) { null }
+
 
     /** The limit shown for a read-back value: milliamps, or null for "no limit" or nothing read. */
     fun shownMa(format: Format?, value: Long?): Int? = when {

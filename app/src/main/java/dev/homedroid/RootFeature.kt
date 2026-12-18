@@ -18,6 +18,10 @@ interface RootFeature {
     /** API and settings id: lower case, see [RootCore.validId]. */
     val id: String
 
+    /** When true, a failed apply turns the switch off so the feature isn't retried on every refresh. */
+    val disableOnApplyFailure: Boolean get() = false
+
+
     /** Undo the feature when the server stops (for example: release a held charger). Default: leave it applied. */
     val revertOnStop: Boolean get() = false
 

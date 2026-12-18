@@ -3,6 +3,13 @@
 What changed in each Homedroid release, newest first. Each release also has fuller notes in
 [`docs/releases`](docs/releases) and on the [releases page](https://github.com/sudiptacmd/homedroid/releases).
 
+## 2.0.3
+
+- Charge current limit now detects whether the phone's control takes decimal or hexadecimal microamps, checks the value read back, and restores the previous value if a write is rejected. Fixes the `chg1_current` "read back 0" failure on the POCO C65 and similar MediaTek phones.
+- A failed apply turns the switch off instead of retrying on every refresh.
+
+See the [2.0.3 release notes](docs/releases/v2.0.3.md).
+
 ## 2.0.2
 
 - New root features: charge current limit, thermal guard (pauses chosen modules while the battery is hot), Wi-Fi watchdog and zram size/compression/swappiness. Battery guard's Root control now counts a write that reads back right, for MediaTek kernels that report a false error.

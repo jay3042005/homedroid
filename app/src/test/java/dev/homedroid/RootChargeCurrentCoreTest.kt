@@ -78,9 +78,86 @@ class RootChargeCurrentCoreTest {
         val p = RootChargeCurrentCore.Previous("/sys/devices/platform/charger/chg1_current", Format.HEX_UA, 4294967295L)
         val back = RootChargeCurrentCore.parsePrevious(RootChargeCurrentCore.previousJson(p))!!
         assertEquals(p.path, back.path); assertEquals(p.format, back.format); assertEquals(p.value, back.value)
+        assertFalse(back.detected)
+        val detected = RootChargeCurrentCore.Previous(p.path, Format.DECIMAL_UA, 3_200_000L, detected = true)
+        val back2 = RootChargeCurrentCore.parsePrevious(RootChargeCurrentCore.previousJson(detected))!!
+        assertEquals(Format.DECIMAL_UA, back2.format); assertTrue(back2.detected)
+        // Older state files without "detected" still parse.
+        assertEquals(Format.HEX_UA, RootChargeCurrentCore.parsePrevious("{\"path\":\"/sys/x\",\"format\":\"hex\",\"value\":1}")!!.format)
         assertNull(RootChargeCurrentCore.parsePrevious(""))
         assertNull(RootChargeCurrentCore.parsePrevious("{\"path\":\"/data/x\",\"format\":\"dec\",\"value\":1}"))
         assertNull(RootChargeCurrentCore.parsePrevious("{\"path\":\"/sys/x\",\"format\":\"oct\",\"value\":1}"))
+    }
+
+    @Test fun encodeAndMatchesTreatNoLimitInBothFormats() {
+        assertEquals("-1", RootChargeCurrentCore.encode(Format.DECIMAL_UA, -1))
+        assertEquals("4294967295", RootChargeCurrentCore.encode(Format.DECIMAL_UA, RootChargeCurrentCore.UNLIMITED_U32))
+        assertTrue(RootChargeCurrentCore.matches(Format.DECIMAL_UA, 4294967295L, -1))
+        assertTrue(RootChargeCurrentCore.matches(Format.DECIMAL_UA, -1L, RootChargeCurrentCore.UNLIMITED_U32))
+        assertTrue(RootChargeCurrentCore.sameValue(4294967295L, -1L))
+        assertFalse(RootChargeCurrentCore.sameValue(4294967295L, 0L))
+        assertFalse(RootChargeCurrentCore.sameValue(null, 0L))
+    }
+
+    @Test fun unknownControlsStartWithDecimalThenHexAndLearnedOnesUseOneFormat() {
+        assertEquals(listOf(Format.DECIMAL_UA, Format.HEX_UA), RootChargeCurrentCore.writeOrder(Format.HEX_UA, learned = false))
+        assertEquals(listOf(Format.HEX_UA), RootChargeCurrentCore.writeOrder(Format.HEX_UA, learned = true))
+        assertEquals(listOf(Format.DECIMAL_UA), RootChargeCurrentCore.writeOrder(Format.DECIMAL_UA, learned = true))
+    }
+
+    @Test fun misparseValuesIdentifyTheKernelBase() {
+        // A hex kernel reading the decimal string "1000000" stores 0x1000000.
+        assertEquals(16_777_216L, RootChargeCurrentCore.hexMisparse(1_000_000))
+        assertEquals(18_874_368L, RootChargeCurrentCore.hexMisparse(1_200_000))
+        assertEquals(52_428_800L, RootChargeCurrentCore.hexMisparse(3_200_000))
+        assertNull(RootChargeCurrentCore.hexMisparse(-1))
+        // A decimal kernel reading the hex string "29810" (170000 µA) stores 29810.
+        assertEquals(29_810L, RootChargeCurrentCore.decimalMisparseOfHex(170_000))
+        // A hex string with a-f fails a decimal parser.
+        assertNull(RootChargeCurrentCore.decimalMisparseOfHex(1_000_000))
+        assertNull(RootChargeCurrentCore.decimalMisparseOfHex(-1))
+    }
+
+    @Test fun aZeroOrMisparsedReadBackTriggersTheOtherFormat() {
+        // Hex control, decimal first: 0x1000000 read back, then hex succeeds.
+        assertTrue(RootChargeCurrentCore.shouldTryNext(Format.DECIMAL_UA, 16_777_216L, 1_000_000))
+        // Decimal control, hex first: parse error stored 0, then decimal succeeds.
+        assertTrue(RootChargeCurrentCore.shouldTryNext(Format.HEX_UA, 0L, 1_000_000))
+        // A write that was ignored (read-back equals previous) does not switch formats.
+        assertFalse(RootChargeCurrentCore.shouldTryNext(Format.HEX_UA, 3_200_000L, 1_000_000))
+        // A matching read-back is done.
+        assertFalse(RootChargeCurrentCore.shouldTryNext(Format.DECIMAL_UA, 1_000_000L, 1_000_000))
+        assertFalse(RootChargeCurrentCore.shouldTryNext(Format.HEX_UA, null, 1_000_000))
+    }
+
+    @Test fun restorePrefersTheFormatThatMatchedTheKernelsBehavior() {
+        // Hex kernel: decimal first read 0x1000000, hex also failed -> restore with hex first.
+        assertEquals(listOf(Format.HEX_UA, Format.DECIMAL_UA),
+            RootChargeCurrentCore.restoreOrder(Format.HEX_UA, listOf(Format.DECIMAL_UA to 16_777_216L, Format.HEX_UA to 0L), 1_000_000))
+        // Decimal kernel: hex first stored 0, decimal also failed -> restore with decimal first.
+        assertEquals(listOf(Format.DECIMAL_UA, Format.HEX_UA),
+            RootChargeCurrentCore.restoreOrder(Format.HEX_UA, listOf(Format.HEX_UA to 0L, Format.DECIMAL_UA to 0L), 1_000_000))
+        // Decimal kernel whose hex string had only decimal digits: hex read back as decimal -> decimal first.
+        assertEquals(listOf(Format.DECIMAL_UA, Format.HEX_UA),
+            RootChargeCurrentCore.restoreOrder(Format.HEX_UA, listOf(Format.DECIMAL_UA to 0L, Format.HEX_UA to 29_810L), 170_000))
+        // Decimal accepted a clamped value (not explained by hex) -> decimal first.
+        assertEquals(listOf(Format.DECIMAL_UA, Format.HEX_UA),
+            RootChargeCurrentCore.restoreOrder(Format.HEX_UA, listOf(Format.DECIMAL_UA to 2_000_000L, Format.HEX_UA to 0L), 1_000_000))
+        // Learned format only tried once -> try it first, then the other as a fallback.
+        assertEquals(listOf(Format.DECIMAL_UA, Format.HEX_UA),
+            RootChargeCurrentCore.restoreOrder(Format.DECIMAL_UA, listOf(Format.DECIMAL_UA to 0L), 1_000_000))
+    }
+
+    @Test fun aMisparseIsRetriedEvenWhenItMatchesTheOldValue() {
+        assertTrue(RootChargeCurrentCore.shouldTryNext(Format.HEX_UA, 29_810L, 170_000))
+        // A clamped value that is neither the target nor a misparse does not switch formats.
+        assertFalse(RootChargeCurrentCore.shouldTryNext(Format.DECIMAL_UA, 2_000_000L, 1_000_000))
+    }
+
+    @Test fun zeroIsNotRestoredAsThePreviousValue() {
+        assertEquals(RootChargeCurrentCore.UNLIMITED_U32, RootChargeCurrentCore.restoreValue(0))
+        assertEquals(RootChargeCurrentCore.UNLIMITED_U32, RootChargeCurrentCore.restoreValue(null))
+        assertEquals(3_200_000L, RootChargeCurrentCore.restoreValue(3_200_000))
     }
 
     @Test fun statusShowsMilliampsOrNoLimit() {
