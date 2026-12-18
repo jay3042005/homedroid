@@ -6,7 +6,7 @@ import org.json.JSONObject
 import java.io.File
 import java.nio.file.Files
 
-/** A web app deployed from a git repository or an uploaded archive. */
+/** A web app deployed from a git repository, an uploaded archive or an npm package. */
 class Deploy(
     val id: String,
     val name: String,
@@ -19,7 +19,7 @@ class Deploy(
     val start: String,
     val env: Map<String, String>,
     val autoDeploy: Boolean,
-    /** "git", or "upload" for a project sent as an archive. */
+    /** "git", "upload" for a project sent as an archive, or "npm" for a published package. */
     val source: String = "git",
     /** Rolled out to every phone in the cluster after it deploys here. */
     val replicated: Boolean = false,
@@ -32,6 +32,9 @@ class Deploy(
     val tokenHash: String = "",
     /** For GitHub's webhook signatures, so it's kept as is, but never shown after it's issued. */
     val webhookSecret: String = "",
+    /** For "npm": the package's name, and the version, range or dist-tag to install. */
+    val pkg: String = "",
+    val version: String = "",
 ) {
     val service get() = Deploys.serviceName(id)
 
@@ -47,6 +50,8 @@ class Deploy(
         .put("env", JSONObject(env.mapValues { "***" }))
         .put("autoDeploy", autoDeploy)
         .put("source", source)
+        .put("package", pkg)
+        .put("version", version)
         .put("replicated", replicated)
         .put("replica", replica)
         .put("balanced", balance?.toJson() ?: JSONObject.NULL)
@@ -73,6 +78,7 @@ class Deploy(
         .put("source", source).put("replicated", replicated).put("replica", replica)
         .put("balanced", balance?.toJson() ?: JSONObject.NULL).put("pipeline", Pipelines.toJson(pipeline))
         .put("tokenHash", tokenHash).put("webhookSecret", webhookSecret)
+        .put("package", pkg).put("version", version)
 
     companion object {
         private val CREDENTIALS = Regex("://[^/@]+@")
@@ -83,7 +89,7 @@ class Deploy(
 class DeployState(val commit: String?, val runtime: String?, val root: String?, val error: String?)
 
 /**
- * Deployments from git (GitHub or any other host) or uploaded archives: stored in
+ * Deployments from git (GitHub or any other host), uploaded archives or npm packages: stored in
  * files/deploys.json, built in /srv/<id> inside Alpine, run by the supervisor. Uploaded
  * archives and pipeline runs are kept in files/deploys/<id>/.
  */
@@ -153,15 +159,22 @@ class Deploys(private val ctx: Context, private val paths: Paths) {
 
     private fun validate(o: JSONObject, id: String, name: String, imported: Boolean, replica: Boolean = false): Deploy {
         val source = o.optString("source", "git").ifEmpty { "git" }
-        require(source in setOf("git", "upload")) { "source must be git or upload" }
+        require(source in SOURCES) { "source must be git, upload or npm" }
         val repo = o.optString("repo").trim()
         if (source == "git") require(repo.startsWith("https://") || repo.startsWith("git@")) { "repo must be an https:// or git@ URL" }
+        val pkg = if (source == "npm") o.optString("package").trim() else ""
+        val version = if (source == "npm") o.optString("version").trim().ifEmpty { "latest" } else ""
+        if (source == "npm") {
+            require(NpmDeploy.validName(pkg)) { "package must be an npm package name, like 9router or @scope/name" }
+            require(NpmDeploy.validSpec(version)) { "version must be a version, a range such as ^1.2, or a tag such as latest" }
+        }
         val port = o.optInt("port", 0)
         require(port in 1024..65535) { "port must be between 1024 and 65535" }
         // sshd's port is the user's choice (see Config.sshPort), so the fixed 8022 above isn't the whole story.
         val taken = all().filter { it.id != id }.flatMap { listOfNotNull(it.port, it.balance?.port) }.toSet() + RESERVED_PORTS + Config(ctx).sshPort
         require(port !in taken) { "port $port is already used" }
-        val runtime = o.optString("runtime", "auto").ifEmpty { "auto" }
+        // An npm package always runs on Node: it's installed with npm, not detected.
+        val runtime = if (source == "npm") "node" else o.optString("runtime", "auto").ifEmpty { "auto" }
         require(runtime in Runtimes.CHOICES) { "unknown runtime $runtime" }
         val env = o.optJSONObject("env")?.let { e -> e.keys().asSequence().associateWith { e.getString(it) } }.orEmpty()
         require(env.keys.all { ENV_NAME.matches(it) }) { "environment variable names must be letters, digits and _" }
@@ -178,7 +191,7 @@ class Deploys(private val ctx: Context, private val paths: Paths) {
             build = o.optString("build").trim(),
             start = o.optString("start").trim(),
             env = env,
-            autoDeploy = !replica && source == "git" && o.optBoolean("autoDeploy", false),
+            autoDeploy = !replica && source != "upload" && o.optBoolean("autoDeploy", false),
             source = source,
             replicated = !replica && o.optBoolean("replicated", false),
             replica = replica,
@@ -190,6 +203,8 @@ class Deploys(private val ctx: Context, private val paths: Paths) {
                 imported -> o.optString("webhookSecret")
                 else -> DeployHooksCore.newSecret("whsec_")
             },
+            pkg = pkg,
+            version = version,
         )
     }
 
@@ -237,14 +252,28 @@ class Deploys(private val ctx: Context, private val paths: Paths) {
 
     /**
      * Shell script (run inside Alpine) that fetches and builds [d]. An uploaded project is
-     * already unpacked in /srv/<id> (see [DeployOps.stageUpload]).
+     * already unpacked in /srv/<id> (see [DeployOps.stageUpload]); an npm package is installed
+     * ready-built, so only a build command set in the settings runs after it.
      */
     fun buildScript(d: Deploy): String {
-        val fetch = if (d.source == "upload") """
-            |cd "${'$'}dir"
-            |echo "upload ${'$'}REV"
-            """.trimMargin() else GitDeploy.fetchScript(d.id)
-        val commit = if (d.source == "upload") "echo \"${'$'}REV\"" else "git rev-parse HEAD"
+        val fetch = when (d.source) {
+            "upload" -> """
+                |cd "${'$'}dir"
+                |echo "upload ${'$'}REV"
+                """.trimMargin()
+            "npm" -> NpmDeploy.installScript()
+            else -> GitDeploy.fetchScript(d.id)
+        }
+        val commit = when (d.source) {
+            "upload" -> "echo \"${'$'}REV\""
+            "npm" -> "echo \"${'$'}v\""
+            else -> "git rev-parse HEAD"
+        }
+        val build = if (d.source == "npm") {
+            "rt=node\necho \"runtime: node\"\nif [ -n \"${'$'}BUILD\" ]; then sh -c \"${'$'}BUILD\"; fi"
+        } else {
+            "rt=${d.runtime}\nif [ \"${'$'}rt\" = auto ]; then\n${Runtimes.detectScript()}\nfi\necho \"runtime: ${'$'}rt\"\n" + Runtimes.installScript()
+        }
         return listOf(
             """
             |meta=/srv/.homedroid
@@ -254,8 +283,7 @@ class Deploys(private val ctx: Context, private val paths: Paths) {
             |trap 'echo "build failed" > "${'$'}meta/${d.id}.error"' EXIT
             """.trimMargin(),
             fetch,
-            "rt=${d.runtime}\nif [ \"${'$'}rt\" = auto ]; then\n${Runtimes.detectScript()}\nfi\necho \"runtime: ${'$'}rt\"",
-            Runtimes.installScript(),
+            build,
             """
             |root=.
             |if [ "${'$'}rt" = static ]; then
@@ -272,10 +300,19 @@ class Deploys(private val ctx: Context, private val paths: Paths) {
     /** Environment for [buildScript]; [rev] names an uploaded archive. */
     fun buildEnv(d: Deploy, rev: String = "") = d.env + mapOf(
         "REPO" to d.repo, "BRANCH" to d.branch, "BUILD" to d.build, "REV" to rev, "GOFLAGS" to "-buildvcs=false",
+        "PKG" to d.pkg, "VERSION" to d.version,
     )
 
-    /** Shell script that prints the branch's latest commit, for auto-deploy. */
-    fun remoteHeadScript() = """git ls-remote "${'$'}REPO" "refs/heads/${'$'}BRANCH" | cut -f1"""
+    /**
+     * Shell script that prints what [d] would deploy now, for auto-deploy: the branch's latest
+     * commit, or the newest npm version its version setting allows.
+     */
+    fun remoteHeadScript(d: Deploy) =
+        if (d.source == "npm") NpmDeploy.latestScript() else """git ls-remote "${'$'}REPO" "refs/heads/${'$'}BRANCH" | cut -f1"""
+
+    /** Whether [head] from [remoteHeadScript] is a new revision for [d], deployed at [current]. */
+    fun isNewRevision(d: Deploy, head: String, current: String?) = head != current &&
+        if (d.source == "npm") NpmDeploy.isVersion(head) else head.length == 40
 
     /** How the supervisor runs [d] once built, or null if it hasn't been built yet. */
     fun spec(d: Deploy, alpine: Alpine): Spec? {
@@ -288,7 +325,9 @@ class Deploys(private val ctx: Context, private val paths: Paths) {
                 listOf(paths.exe("caddy"), "file-server", "--root", root.path, "--listen", ":${d.port}"),
             )
         }
-        val start = d.start.ifEmpty { Runtimes.defaultStart(st.runtime) }
+        val start = d.start.ifEmpty {
+            if (d.source == "npm") NpmDeploy.defaultStart(d.pkg, installedPackage(d, alpine)) else Runtimes.defaultStart(st.runtime)
+        }
         return Spec(
             d.service,
             alpine.command(listOf("/bin/sh", "-c", "cd /srv/${d.id} && $start"), runEnv(d)),
@@ -296,8 +335,24 @@ class Deploys(private val ctx: Context, private val paths: Paths) {
         )
     }
 
+    /**
+     * The package.json of [d]'s installed npm package, or null. Read from outside proot, so a
+     * link in node_modules that leads out of the deployment is not followed.
+     */
+    private fun installedPackage(d: Deploy, alpine: Alpine): JSONObject? {
+        val home = File(alpine.root, "srv/${d.id}")
+        val f = File(home, "node_modules/${d.pkg}/package.json")
+        return try {
+            if (!f.isFile || f.length() > 1L shl 20) return null
+            if (!f.canonicalPath.startsWith(home.canonicalPath + File.separator)) return null
+            JSONObject(f.readText())
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     /** Environment [d] runs with, also used for its pipeline steps. */
-    fun runEnv(d: Deploy) = d.env + mapOf(
+    fun runEnv(d: Deploy) = (if (d.source == "npm") mapOf("HOSTNAME" to "0.0.0.0") else emptyMap()) + d.env + mapOf(
         "PORT" to d.port.toString(),
         "HOST" to "0.0.0.0",
         "NODE_ENV" to "production",
@@ -336,6 +391,8 @@ class Deploys(private val ctx: Context, private val paths: Paths) {
         pipeline = try { Pipelines.parse(o.opt("pipeline")) } catch (_: IllegalArgumentException) { emptyList() },
         tokenHash = o.optString("tokenHash"),
         webhookSecret = o.optString("webhookSecret"),
+        pkg = o.optString("package"),
+        version = o.optString("version"),
     )
 
     companion object {
@@ -346,7 +403,10 @@ class Deploys(private val ctx: Context, private val paths: Paths) {
         private val ENV_NAME = Regex("[A-Za-z_][A-Za-z0-9_]*")
 
         /** Settings [update] may change. */
-        private val EDITABLE = listOf("branch", "build", "start", "runtime", "env", "autoDeploy", "replicated", "balanced", "pipeline")
+        private val EDITABLE = listOf("branch", "version", "build", "start", "runtime", "env", "autoDeploy", "replicated", "balanced", "pipeline")
+
+        /** Where a deployment's code comes from. */
+        val SOURCES = setOf("git", "upload", "npm")
 
         /** Ports used by Homedroid and the catalog apps. */
         private val RESERVED_PORTS = setOf(2019, 2283, 5432, 6379, 8022, 8080, 8081, 8090, 8091, 8096, 8123, 8800, 8801)

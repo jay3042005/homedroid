@@ -701,6 +701,11 @@ variables as needed; apps receive `$PORT`. A failed build keeps the previous ver
 Auto-deploy checks the branch every five minutes. The runtime backend supports Node.js,
 Python, Go, PHP, Bun, Deno and static sites.
 
+To run an app that is published ready-built on npm, choose **npm package** and give the package
+name and a version, range or tag (default `latest`). Homedroid installs it with npm in Node.js,
+so nothing is cloned or built on the phone, and can update it when a new version is published.
+See [deploying an npm package](docs/guides/deploy-hooks.md#deploying-an-npm-package).
+
 The dashboard also has pages for verified domains and path routes, DuckDNS/Cloudflare dynamic
 DNS, firewall rules and request logs. Deploy from ZIP/tar archives or CI with per-deployment tokens. Hooks
 work with GitHub Actions, GitLab and CircleCI; GitHub push webhooks use signature verification.

@@ -2983,6 +2983,21 @@ const DASH_ROWS = [
   ['Only addresses on your own network are allowed', 'Somente endereços da sua própria rede são permitidos', 'يُسمح فقط بعناوين شبكتك الخاصة', 'Разрешены только адреса вашей собственной сети'],
   ['That isn’t a valid IP address', 'Esse não é um endereço IP válido', 'هذا ليس عنوان IP صالحًا', 'Это не похоже на IP-адрес'],
   ['That isn’t a valid hostname', 'Esse não é um nome de host válido', 'هذا ليس اسم مضيف صالحًا', 'Это не похоже на имя хоста'],
+// 05-npm-deploys
+  ['npm package', 'Pacote npm', 'حزمة npm', 'Пакет npm'],
+  ['Package name', 'Nome do pacote', 'اسم الحزمة', 'Имя пакета'],
+  ['Version', 'Versão', 'الإصدار', 'Версия'],
+  ['The name you would give <span>npm install</span>, like 9router or @scope/name.', 'O nome que você passaria ao <span>npm install</span>, como 9router ou @scope/name.', 'الاسم الذي تمرره إلى <span>npm install</span>، مثل 9router أو @scope/name.', 'Имя, которое вы передали бы <span>npm install</span>, например 9router или @scope/name.'],
+  ['A version (0.6.3), a range (^0.6) or a tag (latest).', 'Uma versão (0.6.3), um intervalo (^0.6) ou uma tag (latest).', 'إصدار (0.6.3) أو نطاق (^0.6) أو وسم (latest).', 'Версия (0.6.3), диапазон (^0.6) или тег (latest).'],
+  ['The package is installed ready-built with npm, so nothing is cloned or built on the phone. It runs on Node.js.', 'O pacote é instalado já compilado pelo npm, então nada é clonado nem compilado no celular. Ele roda no Node.js.', 'تُثبَّت الحزمة جاهزة عبر npm، فلا يُنسخ أو يُبنى شيء على الهاتف. وتعمل على Node.js.', 'Пакет устанавливается через npm уже собранным, поэтому на телефоне ничего не клонируется и не собирается. Он работает на Node.js.'],
+  ['Update when a new version is published <span>(checked every 5 minutes)</span>', 'Atualizar quando uma nova versão for publicada <span>(verificado a cada 5 minutos)</span>', 'التحديث عند نشر إصدار جديد <span>(يُفحص كل 5 دقائق)</span>', 'Обновлять при выходе новой версии <span>(проверка каждые 5 минут)</span>'],
+  ['Leave empty to run the package’s own command. If that command starts the server in the background and exits, start the server file instead, such as <span>exec node node_modules/9router/app/custom-server.js</span>.', 'Deixe vazio para executar o comando do próprio pacote. Se esse comando iniciar o servidor em segundo plano e sair, inicie o arquivo do servidor, como <span>exec node node_modules/9router/app/custom-server.js</span>.', 'اتركه فارغًا لتشغيل أمر الحزمة نفسها. إذا كان هذا الأمر يشغّل الخادم في الخلفية ثم يخرج، فشغّل ملف الخادم بدلًا منه، مثل <span>exec node node_modules/9router/app/custom-server.js</span>.', 'Оставьте пустым, чтобы запускать команду самого пакета. Если эта команда запускает сервер в фоне и завершается, запускайте файл сервера, например <span>exec node node_modules/9router/app/custom-server.js</span>.'],
+  ['Installed version', 'Versão instalada', 'الإصدار المثبت', 'Установленная версия'],
+  ['Not installed yet', 'Ainda não instalado', 'لم يُثبَّت بعد', 'Ещё не установлен'],
+  ['The package’s own command', 'O comando do próprio pacote', 'أمر الحزمة نفسها', 'Команда самого пакета'],
+  ['%1 · updates when a new version is published', '%1 · atualiza quando uma nova versão é publicada', '%1 · يُحدَّث عند نشر إصدار جديد', '%1 · обновляется при выходе новой версии'],
+  ['Installs the version set in the settings (the newest one for a tag or range) and restarts it. Use it from CI, a script or a cron job. Add <span>?wait=1</span> to wait for the build to finish.', 'Instala a versão definida nas configurações (a mais recente, para uma tag ou um intervalo) e o reinicia. Use em CI, um script ou um cron job. Adicione <span>?wait=1</span> para esperar o build terminar.', 'يثبّت الإصدار المحدد في الإعدادات (الأحدث في حالة الوسم أو النطاق) ثم يعيد تشغيله. استخدمه من CI أو سكربت أو مهمة cron. أضف <span>?wait=1</span> لانتظار انتهاء البناء.', 'Устанавливает версию из настроек (для тега или диапазона — самую новую) и перезапускает. Используйте из CI, скрипта или cron. Добавьте <span>?wait=1</span>, чтобы дождаться окончания сборки.'],
+  ['Enter the package name', 'Informe o nome do pacote', 'أدخل اسم الحزمة', 'Введите имя пакета'],
 // ---- rows end
 ];
 /** The dashboard language: the saved choice (localStorage hd.lang) or the browser's, if a catalogue exists for it. */
@@ -5647,9 +5662,13 @@ async function renderDeploys() {
 }
 const depState = x => x.error ? 'failed' : x.commit ? x.state : 'building';
 function depChips(x) {
-  const chips = [x.source === 'upload' ? `<span class="chip">${icon('upload')}Uploaded</span>` : `<span class="chip" title="${esc(x.repo)}">${icon('git')}<span class="ellipsis" translate="no">${esc(x.repo.replace(/^https:\/\//, ''))}</span></span>`,
-    `<span class="chip">${icon('deploy')}${esc(x.branch)}${x.commit ? ' @ ' + esc(x.commit.slice(0, 7)) : ''}</span>`, `<span class="chip">${icon('port')}Port ${x.port}</span>`];
-  if (x.detected) chips.push(`<span class="chip">${esc(runtimeName(x.detected))}</span>`);
+  const npm = x.source === 'npm';
+  const chips = [x.source === 'upload' ? `<span class="chip">${icon('upload')}Uploaded</span>`
+    : npm ? `<span class="chip" title="npm">${icon('archive')}<span class="ellipsis" translate="no">${esc(x.package)}</span></span>`
+    : `<span class="chip" title="${esc(x.repo)}">${icon('git')}<span class="ellipsis" translate="no">${esc(x.repo.replace(/^https:\/\//, ''))}</span></span>`,
+    npm ? `<span class="chip" translate="no">${icon('deploy')}${esc(x.version)}${x.commit && x.commit !== x.version ? ' → ' + esc(x.commit) : ''}</span>`
+      : `<span class="chip">${icon('deploy')}${esc(x.branch)}${x.commit ? ' @ ' + esc(x.commit.slice(0, 7)) : ''}</span>`, `<span class="chip">${icon('port')}Port ${x.port}</span>`];
+  if (x.detected && !npm) chips.push(`<span class="chip">${esc(runtimeName(x.detected))}</span>`);
   if (x.autoDeploy) chips.push(`<span class="chip">${icon('sync')}Auto-deploy</span>`);
   if (x.replica) chips.push(`<span class="chip" title="A copy of another phone's deployment">${icon('cluster')}Replica</span>`);
   else if (x.replicated) chips.push(`<span class="chip" title="Rolled out to the other phones after each deploy">${icon('cluster')}Replicated</span>`);
@@ -5689,12 +5708,12 @@ function depOverview(d) {
   const fact = (k, v) => `<div><dt>${k}</dt><dd>${v}</dd></div>`;
   return `${d.error ? `<div style="margin-bottom:16px">${notice('bad', esc(d.error))}</div>` : ''}${d.replica ? `<div style="margin-bottom:16px">${notice('info', 'This is a copy that another phone in the cluster rolled out here. Change its settings, hooks and pipeline on the phone it comes from.')}</div>` : ''}
     <div class="card pad"><dl class="facts">
-      ${fact('Source', d.source === 'upload' ? 'Uploaded archive' : `Git · <span class="mono" translate="no">${esc(d.repo)}</span>`)}
+      ${d.source === 'npm' ? depNpmFacts(d, fact) : `${fact('Source', d.source === 'upload' ? 'Uploaded archive' : `Git · <span class="mono" translate="no">${esc(d.repo)}</span>`)}
       ${d.source === 'upload' ? '' : fact('Branch', esc(d.branch) + (d.autoDeploy ? ' · redeploys when it changes' : ''))}
       ${fact('Commit', d.commit ? `<span class="mono">${esc(d.commit.slice(0, 12))}</span>` : '<span class="muted">Not built yet</span>')}
-      ${fact('Runtime', esc(runtimeName(d.runtime)) + (d.runtime === 'auto' && d.detected ? ` → ${esc(runtimeName(d.detected))}` : ''))}
+      ${fact('Runtime', esc(runtimeName(d.runtime)) + (d.runtime === 'auto' && d.detected ? ` → ${esc(runtimeName(d.detected))}` : ''))}`}
       ${fact('Port', `${d.port} · <a href="${appUrl(d.port)}" target="_blank" rel="noopener">${esc(appUrl(d.port))}</a>`)}
-      ${d.build ? fact('Build', `<span class="mono">${esc(d.build)}</span>`) : ''}${d.start ? fact('Start', `<span class="mono">${esc(d.start)}</span>`) : ''}
+      ${d.build ? fact('Build', `<span class="mono">${esc(d.build)}</span>`) : ''}${d.start ? fact('Start', `<span class="mono">${esc(d.start)}</span>`) : d.source === 'npm' ? fact('Start', 'The package’s own command') : ''}
       ${fact('Environment', Object.keys(d.env || {}).length ? Object.keys(d.env).map(k => `<span class="chip mono">${esc(k)}</span>`).join(' ') : '<span class="muted">None</span>')}
       ${fact('Cluster', d.replica ? 'Replica of another phone' : d.replicated ? 'Rolled out to the other phones after each deploy' : 'Only on this phone')}
       ${fact('Load balancer', d.balanced ? `Port ${d.balanced.port} · ${esc((POLICIES.find(p => p[0] === d.balanced.policy) || [0, d.balanced.policy])[1])} · health check ${esc(d.balanced.healthUri)} every ${d.balanced.interval} s` : '<span class="muted">Off</span>')}
@@ -5702,6 +5721,14 @@ function depOverview(d) {
       ${fact('Deploy hooks', `${d.hasToken ? 'Token set' : 'No token yet'} · ${d.hasWebhookSecret ? 'GitHub secret set' : 'no GitHub secret'}`)}
     </dl></div>`;
 }
+/** Overview facts for a deployment of an npm package: the package, the version asked for and the one installed. */
+function depNpmFacts(d, fact) {
+  return `${fact('Source', `npm · <span class="mono" translate="no">${esc(d.package)}</span>`)}
+      ${fact('Version', d.autoDeploy ? `${esc(d.version)} · updates when a new version is published` : `<span class="mono" translate="no">${esc(d.version)}</span>`)}
+      ${fact('Installed version', d.commit ? `<span class="mono" translate="no">${esc(d.commit)}</span>` : '<span class="muted">Not installed yet</span>')}`;
+}
+const DEP_NPM_AUTO = 'Update when a new version is published <span class="hint">(checked every 5 minutes)</span>';
+const DEP_NPM_START = 'Leave empty to run the package’s own command. If that command starts the server in the background and exits, start the server file instead, such as <span class="mono">exec node node_modules/9router/app/custom-server.js</span>.';
 // Settings
 const depBalanceFields = (b, on) => `<label class="check"><input type="checkbox" name="balOn" data-change="depBal" ${on ? 'checked' : ''}><span>Load-balance across phones<br><span class="hint">A balancer on its own port spreads visitors over this phone and every cluster phone that has this deployment (turn on Replicated).</span></span></label>
   <div id="depBal" class="${on ? '' : 'hidden'} stack">${notice('', 'Needs <b>Web hosting</b> turned on in Modules: the balancer is part of its Caddy server.')}
@@ -5718,13 +5745,15 @@ const readSteps = box => stepsClean($$('[data-row]', box).map(r => ({name: $('[d
 const readBalance = f => balanceBody({on: f.elements.balOn.checked, port: f.elements.balPort.value, policy: f.elements.balPolicy.value, healthUri: f.elements.balHealth.value, interval: f.elements.balInterval.value});
 function depSettings(d) {
   if (d.replica) return notice('info', 'This is a copy that another phone in the cluster rolled out here, so its settings can only be changed on that phone.');
-  const git = d.source === 'git';
+  const git = d.source === 'git', npm = d.source === 'npm';
   return `<form class="card pad stack" id="depSettings" autocomplete="off">
     <div class="fgrid">${git ? `<label class="field">Branch<input name="branch" value="${esc(d.branch)}" placeholder="main"></label>` : ''}
-      <label class="field">Runtime<select name="runtime">${RUNTIMES.map(([v, n]) => `<option value="${v}" ${v === d.runtime ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
-      <label class="field">Build command<input name="build" class="mono" value="${esc(d.build)}" placeholder="npm run build" spellcheck="false"></label>
-      <label class="field">Start command<input name="start" class="mono" value="${esc(d.start)}" placeholder="npm start" spellcheck="false"></label></div>
+      ${npm ? `<label class="field">Version<input name="version" class="mono" value="${esc(d.version)}" placeholder="latest" spellcheck="false"></label>`
+        : `<label class="field">Runtime<select name="runtime">${RUNTIMES.map(([v, n]) => `<option value="${v}" ${v === d.runtime ? 'selected' : ''}>${n}</option>`).join('')}</select></label>`}
+      <label class="field">Build command<input name="build" class="mono" value="${esc(d.build)}" placeholder="${npm ? '' : 'npm run build'}" spellcheck="false"></label>
+      <label class="field">Start command<input name="start" class="mono" value="${esc(d.start)}" placeholder="${npm ? '' : 'npm start'}" spellcheck="false">${npm ? `<span class="hint">${DEP_NPM_START}</span>` : ''}</label></div>
     ${git ? `<label class="check"><input type="checkbox" name="autoDeploy" ${d.autoDeploy ? 'checked' : ''}><span>Redeploy when the branch changes <span class="hint">(checked every 5 minutes)</span></span></label>` : ''}
+    ${npm ? `<label class="check"><input type="checkbox" name="autoDeploy" ${d.autoDeploy ? 'checked' : ''}><span>${DEP_NPM_AUTO}</span></label>` : ''}
     <div><b>Environment variables</b><div class="hint" style="margin:4px 0 8px">${Object.keys(d.env || {}).length ? `Saved: ${Object.keys(d.env).map(k => `<span class="mono">${esc(k)}</span>`).join(', ')}. The phone never shows their values.` : 'None saved.'}</div>
       <label class="check"><input type="checkbox" name="envOn" data-change="depEnv"><span>Replace the variables<br><span class="hint">Saving then replaces the whole list. Type every value you want to keep, because the old ones can’t be read back.</span></span></label>
       <div id="depEnvBox" class="hidden" style="margin-top:8px"><textarea name="env" rows="5" class="mono" spellcheck="false" placeholder="KEY=value, one per line">${esc(Object.keys(d.env || {}).map(k => k + '=').join('\n'))}</textarea></div></div>
@@ -5738,9 +5767,11 @@ document.addEventListener('submit', async e => {
   if (e.target.id !== 'depSettings') return;
   e.preventDefault();
   const f = e.target, d = dep.cur, btn = $('#depSave'), err = $('#depSetErr');
-  const body = {runtime: f.elements.runtime.value, build: f.elements.build.value.trim(), start: f.elements.start.value.trim(), replicated: f.elements.replicated.checked,
+  const body = {build: f.elements.build.value.trim(), start: f.elements.start.value.trim(), replicated: f.elements.replicated.checked,
     balanced: readBalance(f), pipeline: readSteps($('#depSteps'))};
+  if (f.elements.runtime) body.runtime = f.elements.runtime.value;
   if (d.source === 'git') { body.branch = f.elements.branch.value.trim() || 'main'; body.autoDeploy = f.elements.autoDeploy.checked; }
+  if (d.source === 'npm') { body.version = f.elements.version.value.trim() || 'latest'; body.autoDeploy = f.elements.autoDeploy.checked; }
   if (f.elements.envOn.checked) body.env = envToMap(f.elements.env.value);
   btn.disabled = true; err.innerHTML = '';
   try { await api(`deploys/${encodeURIComponent(d.id)}/settings`, {method: 'POST', body}); toast('Settings saved'); dep.force = true; refresh(); }
@@ -5759,20 +5790,20 @@ function depHooks(d) {
   const local = /^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|\[)/.test(location.hostname) || !location.hostname.includes('.');
   return `${local ? `<div style="margin-bottom:16px">${notice('info', 'These addresses are on your home network. GitHub’s servers can only call them if the phone is reachable from the internet: use a Cloudflare Tunnel or Tailscale Funnel hostname instead of the address below.')}</div>` : ''}
   <div class="card pad stack"><div class="row"><h3 style="margin:0" class="grow">Deploy hook</h3><span class="badge ${d.hasToken ? 'running' : 'plain'}">${d.hasToken ? 'Token set' : 'No token'}</span></div>
-    <p class="hint" style="margin:0">${d.source === 'upload' ? 'Starts a deploy of the last uploaded archive.' : 'Pulls the latest commit and rebuilds.'} Use it from CI, a script or a cron job. Add <span class="mono">?wait=1</span> to wait for the build to finish.</p>
+    <p class="hint" style="margin:0">${d.source === 'upload' ? 'Starts a deploy of the last uploaded archive.' : d.source === 'npm' ? 'Installs the version set in the settings (the newest one for a tag or range) and restarts it.' : 'Pulls the latest commit and rebuilds.'} Use it from CI, a script or a cron job. Add <span class="mono">?wait=1</span> to wait for the build to finish.</p>
     ${copyLine(deployUrl, 'Address copied')}${sec.token ? secretBox('Your deploy token', sec.token, 'Token copied') : ''}
     ${codeBlock(`curl -X POST "${deployUrl}?wait=1" \\\n  -H "Authorization: Bearer ${tok}"`)}
     <div class="row"><button class="btn ${d.hasToken ? '' : 'primary'}" data-act="depToken" data-kind="token">${icon('key')}${d.hasToken ? 'Make a new token…' : 'Make a token'}</button></div></div>
   ${d.source === 'upload' ? `<div class="card pad stack" style="margin-top:16px"><h3 style="margin:0">Upload hook</h3><p class="hint" style="margin:0">Send a built archive (.zip or .tar.gz) as the request body; it is deployed straight away. Uses the deploy token above.</p>
-    ${copyLine(artUrl, 'Address copied')}${codeBlock(`curl -X POST "${artUrl}?wait=1" \\\n  -H "Authorization: Bearer ${tok}" \\\n  -H "Content-Type: application/octet-stream" \\\n  --data-binary @site.zip`)}</div>` : `<div class="card pad stack" style="margin-top:16px">
+    ${copyLine(artUrl, 'Address copied')}${codeBlock(`curl -X POST "${artUrl}?wait=1" \\\n  -H "Authorization: Bearer ${tok}" \\\n  -H "Content-Type: application/octet-stream" \\\n  --data-binary @site.zip`)}</div>` : d.source === 'npm' ? '' : `<div class="card pad stack" style="margin-top:16px">
     <div class="row"><h3 style="margin:0" class="grow">GitHub webhook</h3><span class="badge ${d.hasWebhookSecret ? 'running' : 'plain'}">${d.hasWebhookSecret ? 'Secret set' : 'No secret'}</span></div>
     <p class="hint" style="margin:0">Redeploys on every push to <span class="mono" translate="no">${esc(d.branch)}</span>. In your repository: Settings → Webhooks → Add webhook.</p>
     ${copyLine(ghUrl, 'Address copied')}
     <ul class="hint" style="margin:0;padding-left:18px;display:grid;gap:4px"><li>Payload URL: the address above</li><li>Content type: <span class="mono">application/json</span></li><li>Secret: the one below</li><li>Events: just the push event</li></ul>
     ${sec.webhookSecret ? secretBox('Your webhook secret', sec.webhookSecret, 'Secret copied') : ''}
     <div class="row"><button class="btn" data-act="depToken" data-kind="webhook">${icon('key')}${d.hasWebhookSecret ? 'Make a new secret…' : 'Make a secret'}</button></div></div>`}
-  <div class="card pad stack" style="margin-top:16px"><h3 style="margin:0">GitHub Actions</h3><p class="hint" style="margin:0">Save as <span class="mono">.github/workflows/deploy.yml</span> and add the deploy token as a repository secret named <span class="mono">HOMEDROID_DEPLOY_TOKEN</span>.</p>
-    ${codeBlock(ghActionsYaml(d, o), 'Workflow copied')}</div>`;
+  ${d.source === 'npm' ? '' : `<div class="card pad stack" style="margin-top:16px"><h3 style="margin:0">GitHub Actions</h3><p class="hint" style="margin:0">Save as <span class="mono">.github/workflows/deploy.yml</span> and add the deploy token as a repository secret named <span class="mono">HOMEDROID_DEPLOY_TOKEN</span>.</p>
+    ${codeBlock(ghActionsYaml(d, o), 'Workflow copied')}</div>`}`;
 }
 // Upload
 function depUploadPane(d) {
@@ -5849,18 +5880,22 @@ const DEP_PORT_HINT = 'Between 1024 and 65535 and not used by another app. Your 
 function newDeploy(prefill) {
   const x = {source: 'git', runtime: 'auto', branch: 'main', autoDeploy: false, replicated: false, name: '', port: '', repo: '', build: '', start: '', env: '', balanced: null, pipeline: [], ...prefill};
   formDialog({title: 'New deployment', wide: true, confirm: 'Create', body: `
-    <div class="seg" role="group" aria-label="Source" id="depSource"><button type="button" data-act="depSource" data-s="git" aria-pressed="${x.source === 'git'}">From Git</button><button type="button" data-act="depSource" data-s="upload" aria-pressed="${x.source === 'upload'}">Upload an archive</button></div>
+    <div class="seg" role="group" aria-label="Source" id="depSource"><button type="button" data-act="depSource" data-s="git" aria-pressed="${x.source === 'git'}">From Git</button><button type="button" data-act="depSource" data-s="upload" aria-pressed="${x.source === 'upload'}">Upload an archive</button><button type="button" data-act="depSource" data-s="npm" aria-pressed="${x.source === 'npm'}">npm package</button></div>
     <input type="hidden" name="source" value="${x.source}">
     <div class="fgrid"><label class="field">Name<input name="name" required placeholder="my-site" value="${esc(x.name)}" autocomplete="off"></label>
       <label class="field">Port<input name="port" type="number" min="1024" max="65535" required placeholder="3000" value="${esc(x.port)}"><span class="hint">${DEP_PORT_HINT}</span></label></div>
     <div data-src="git" class="${x.source === 'git' ? '' : 'hidden'} stack"><label class="field">Repository URL<input name="repo" placeholder="https://github.com/you/repo" value="${esc(x.repo)}" autocomplete="off" spellcheck="false"><span class="hint">Private repository? Use https://&lt;token&gt;@github.com/you/repo with a read-only token.</span></label>
       <div class="fgrid"><label class="field">Branch<input name="branch" value="${esc(x.branch)}" placeholder="main"></label></div></div>
     <div data-src="upload" class="${x.source === 'upload' ? '' : 'hidden'}">${notice('info', 'You upload the project (.zip or .tar.gz) after creating it, and again whenever you want a new version, by hand or from CI.')}</div>
-    <div class="fgrid"><label class="field">Runtime<select name="runtime">${RUNTIMES.map(([v, n]) => `<option value="${v}" ${v === x.runtime ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
+    <div data-src="npm" class="${x.source === 'npm' ? '' : 'hidden'} stack">${notice('info', 'The package is installed ready-built with npm, so nothing is cloned or built on the phone. It runs on Node.js.')}
+      <div class="fgrid"><label class="field">Package name<input name="package" class="mono" placeholder="9router" value="${esc(x.package || '')}" autocomplete="off" spellcheck="false"><span class="hint">The name you would give <span class="mono">npm install</span>, like 9router or @scope/name.</span></label>
+        <label class="field">Version<input name="version" class="mono" placeholder="latest" value="${esc(x.version || 'latest')}" autocomplete="off" spellcheck="false"><span class="hint">A version (0.6.3), a range (^0.6) or a tag (latest).</span></label></div></div>
+    <div class="fgrid"><label class="field${x.source === 'npm' ? ' hidden' : ''}" data-nosrc="npm">Runtime<select name="runtime">${RUNTIMES.map(([v, n]) => `<option value="${v}" ${v === x.runtime ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
       <label class="field">Build command<input name="build" class="mono" placeholder="npm run build" value="${esc(x.build)}" spellcheck="false"></label>
-      <label class="field">Start command<input name="start" class="mono" placeholder="npm start" value="${esc(x.start)}" spellcheck="false"></label></div>
+      <label class="field">Start command<input name="start" class="mono" placeholder="npm start" value="${esc(x.start)}" spellcheck="false"><span class="hint${x.source === 'npm' ? '' : ' hidden'}" data-src="npm">${DEP_NPM_START}</span></label></div>
     <label class="field">Environment variables<textarea name="env" rows="3" placeholder="KEY=value, one per line" class="mono" spellcheck="false">${esc(x.env)}</textarea></label>
     <label class="check" data-src="git"><input type="checkbox" name="autoDeploy" ${x.autoDeploy ? 'checked' : ''}><span>Redeploy when the branch changes <span class="hint">(checked every 5 minutes)</span></span></label>
+    <label class="check${x.source === 'npm' ? '' : ' hidden'}" data-src="npm"><input type="checkbox" name="npmAutoDeploy" ${x.autoDeploy ? 'checked' : ''}><span>${DEP_NPM_AUTO}</span></label>
     <label class="check"><input type="checkbox" name="replicated" ${x.replicated ? 'checked' : ''}><span>Replicated<br><span class="hint">Roll it out to the other phones in your cluster after each deploy.</span></span></label>
     ${depBalanceFields(x.balanced, !!x.balanced)}${depPipelineEditor(x.pipeline)}`,
     submit: async form => {
@@ -5868,6 +5903,10 @@ function newDeploy(prefill) {
       const body = {name: f.name.value.trim(), port: Number(f.port.value), source, runtime: f.runtime.value, build: f.build.value.trim(), start: f.start.value.trim(), env: envToMap(f.env.value),
         replicated: f.replicated.checked, balanced: readBalance(form), pipeline: readSteps($('#depSteps', form))};
       if (source === 'git') { if (!f.repo.value.trim()) throw new Error('Enter the repository URL'); Object.assign(body, {repo: f.repo.value.trim(), branch: f.branch.value.trim() || 'main', autoDeploy: f.autoDeploy.checked}); }
+      if (source === 'npm') {
+        if (!f.package.value.trim()) throw new Error(t('Enter the package name'));
+        delete body.runtime; Object.assign(body, {package: f.package.value.trim(), version: f.version.value.trim() || 'latest', autoDeploy: f.npmAutoDeploy.checked});
+      }
       const r = await api('deploys', {method: 'POST', body});
       dep.secrets[r.id] = {token: r.token, webhookSecret: r.webhookSecret};
       $('#modal').addEventListener('close', () => depCreated(r), {once: true});
@@ -5879,7 +5918,7 @@ function depCreated(r) {
   formDialog({title: `${r.name} is created`, confirm: up ? 'Upload the project' : 'Open it', wide: true, body: `
     ${up ? notice('info', 'Next, upload your project (.zip or .tar.gz) so it can be built and started.') : notice('info', `Deploying ${esc(r.name)} now. Follow it in the log above.`)}
     <p style="margin:0">These secrets let CI deploy it. <b>They are shown only once.</b></p>
-    ${r.token ? secretBox('Deploy token', r.token, 'Token copied') : ''}${r.webhookSecret && !up ? secretBox('GitHub webhook secret', r.webhookSecret, 'Secret copied') : ''}
+    ${r.token ? secretBox('Deploy token', r.token, 'Token copied') : ''}${r.webhookSecret && r.source === 'git' ? secretBox('GitHub webhook secret', r.webhookSecret, 'Secret copied') : ''}
     <div class="hint">You can find the hook addresses, and make new secrets, on the deployment’s Deploy hooks tab.</div>`,
     submit: () => { location.hash = hashOf('deploys', r.id, up ? 'upload' : 'overview'); }});
 }
@@ -9208,6 +9247,7 @@ Object.assign(ACT, {
   depSource(b) {
     setSeg(b); const f = $('#modalForm'); f.elements.source.value = b.dataset.s;
     $$('[data-src]', f).forEach(x => x.classList.toggle('hidden', x.dataset.src !== b.dataset.s));
+    $$('[data-nosrc]', f).forEach(x => x.classList.toggle('hidden', x.dataset.nosrc === b.dataset.s));
   },
   depAddStep: () => $('#depSteps').insertAdjacentHTML('beforeend', stepRow()),
   async depDelete(b) {

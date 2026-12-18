@@ -270,7 +270,7 @@ class DeployApi(private val ctx: Context, private val paths: Paths) {
         return when {
             r.method == "POST" && action == "redeploy" && rest.isEmpty() -> start(d, r.query["wait"] == "1")
             r.method == "POST" && action == "upload" && rest.isEmpty() -> {
-                if (d.source != "upload") return Response.error(409, "${d.name} deploys from Git")
+                if (d.source != "upload") return Response.error(409, "${d.name} deploys from ${if (d.source == "npm") "npm" else "Git"}")
                 ops.saveArtifact(r, id) ?: start(d, r.query["wait"] == "1")
             }
             r.method == "POST" && action == "token" && rest.isEmpty() -> {
@@ -317,7 +317,7 @@ class DeployApi(private val ctx: Context, private val paths: Paths) {
                 val result = hookAuth.password(r.client) { d != null && !d.replica && DeployHooksCore.tokenMatches(given, d.tokenHash) }
                 if (!result.accepted || d == null) return rejected(result)
                 if (seg.size == 2) return start(d, r.query["wait"] == "1")
-                if (d.source != "upload") return Response.error(409, "${d.name} deploys from Git: use /hooks/deploy/$id")
+                if (d.source != "upload") return Response.error(409, "${d.name} deploys from ${if (d.source == "npm") "npm" else "Git"}: use /hooks/deploy/$id")
                 ops.saveArtifact(r, id) ?: start(d, r.query["wait"] == "1")
             }
             seg[0] == "github" && seg.size == 2 -> {

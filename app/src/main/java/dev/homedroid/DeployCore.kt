@@ -553,3 +553,68 @@ object GitDeploy {
         |echo "commit §(git rev-parse --short HEAD): §(git log -1 --format=%s)"
     """.trimMargin().replace('§', '$')
 }
+
+/**
+ * Deployments of a package published on npm: the package (already built by its author) is
+ * installed into /srv/<id>/node_modules with `npm install`, so nothing is cloned or built on the
+ * phone. Its installed version stands in for a git commit, and auto-deploy follows new versions.
+ */
+object NpmDeploy {
+    // npm's own rules: lower case, at most 214 characters, an optional @scope/.
+    private val NAME = Regex("(@[a-z0-9][a-z0-9._~-]*/)?[a-z0-9][a-z0-9._~-]*")
+    // A dist-tag (latest, next), an exact version or a range such as ^1.2 or >=1 <2.
+    private val SPEC = Regex("[A-Za-z0-9.^~<>=*|+_ -]{1,64}")
+    private val VERSION = Regex("\\d+\\.\\d+\\.\\d+(-[0-9A-Za-z.-]+)?(\\+[0-9A-Za-z.-]+)?")
+
+    fun validName(name: String) = name.length <= 214 && NAME.matches(name)
+
+    fun validSpec(spec: String) = SPEC.matches(spec) && spec.isNotBlank()
+
+    /** Whether [s] is a published version number, as `npm view` prints it. */
+    fun isVersion(s: String) = VERSION.matches(s)
+
+    /**
+     * Needs `$dir`, `$PKG` and `$VERSION` set; installs the package without its dev dependencies,
+     * leaves the shell in the project directory and sets `v` to the version installed.
+     */
+    fun installScript(): String = """
+        |command -v npm >/dev/null || apk add --no-cache nodejs npm
+        |mkdir -p "§dir"
+        |cd "§dir"
+        |[ -f package.json ] || printf '{"name":"homedroid-deploy","private":true}\n' > package.json
+        |echo "npm install §PKG@§VERSION"
+        |npm install --omit=dev --no-audit --no-fund --save-exact "§PKG@§VERSION"
+        |v=§(node -p 'require(process.argv[1]).version' "§dir/node_modules/§PKG/package.json")
+        |echo "installed §PKG@§v"
+    """.trimMargin().replace('§', '$')
+
+    /** Prints the newest published version that `$VERSION` allows, for auto-deploy; fails if npm can't tell. */
+    fun latestScript(): String = """
+        |command -v npm >/dev/null || exit 1
+        |npm view "§PKG@§VERSION" version --json 2>/dev/null | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{let v=null;try{v=JSON.parse(s)}catch(e){}const l=Array.isArray(v)?v[v.length-1]:v;if(typeof l!=="string")process.exit(1);console.log(l)})'
+    """.trimMargin().replace('§', '$')
+
+    /**
+     * The start command when none is set, from the installed package's package.json [json]:
+     * its command (the `bin` named like the package, else the first), else `npm start` in the
+     * package, else the package's main file.
+     */
+    fun defaultStart(pkg: String, json: JSONObject?): String {
+        val base = "node_modules/$pkg"
+        val bin = json?.opt("bin")
+        val file = when (bin) {
+            is String -> bin
+            is JSONObject -> bin.optString(pkg.substringAfter('/')).ifEmpty { null }
+                ?: bin.keys().asSequence().sorted().firstOrNull()?.let { bin.optString(it) }
+            else -> null
+        }?.trim()?.removePrefix("./")?.takeIf(::insidePackage)
+        if (file != null) return "exec node ${quote("$base/$file")}"
+        if (json?.optJSONObject("scripts")?.has("start") == true) return "cd ${quote(base)} && exec npm start"
+        return "exec node ${quote(base)}"
+    }
+
+    private fun insidePackage(path: String) = path.isNotEmpty() && !path.startsWith("/") &&
+        path.split('/').none { it == ".." } && path.none { it == '\n' || it == '\u0000' }
+
+    private fun quote(s: String) = "'" + s.replace("'", "'\\''") + "'"
+}

@@ -544,7 +544,7 @@ class ServerService : Service() {
         }
     }
 
-    /** Redeploys auto-deploy apps whose branch has new commits. */
+    /** Redeploys auto-deploy apps whose branch has new commits, or whose npm package a new version. */
     private fun checkAutoDeploys() {
         if (Jobs.running) return
         val paths = Paths(this)
@@ -554,12 +554,12 @@ class ServerService : Service() {
         for (d in deploys.all().filter { it.autoDeploy }) {
             val head = StringBuilder()
             val rc = try {
-                alpine.run(deploys.remoteHeadScript(), { head.append(it.trim()) }, deploys.buildEnv(d))
+                alpine.run(deploys.remoteHeadScript(d), { head.append(it.trim()) }, deploys.buildEnv(d))
             } catch (_: Exception) {
                 continue
             }
             val current = deploys.state(d, alpine).commit
-            if (rc == 0 && head.length == 40 && head.toString() != current) {
+            if (rc == 0 && deploys.isNewRevision(d, head.toString(), current)) {
                 installer.execute { runDeployJob(d.id, true) }
             }
         }

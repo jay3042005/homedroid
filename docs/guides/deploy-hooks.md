@@ -139,3 +139,29 @@ starts. A failing step stops the deploy and the previous version keeps running.
 
 Steps run in `/srv/<id>` inside Alpine with the deployment's environment. The last 20 runs,
 with each step's status, time and output, are kept and listed by `GET /api/deploys/<id>/runs`.
+
+## Deploying an npm package
+
+Some apps are published to npm ready-built, so there is nothing to compile. On the
+Deployments page, choose **npm package** and fill in:
+
+- **Package name**: what you would give `npm install`, like `9router` or `@scope/name`.
+- **Version**: an exact version (`0.6.3`), a range (`^0.6`) or a tag (`latest`, the default).
+- **Start command** (optional): leave it empty to run the package's own command (its `bin`,
+  or `npm start`). The app gets `$PORT`, and `HOSTNAME=0.0.0.0` unless you set it yourself.
+
+The package is installed with `npm install --omit=dev` into the deployment's folder, so it
+lives in `node_modules/<package>`. With **Update when a new version is published** on,
+Homedroid checks the registry every five minutes and redeploys when the version your tag or
+range points to changes. The redeploy hook and the Redeploy button install that newest
+version too. A failed install keeps the previous version running.
+
+Some command-line tools start their server in the background and exit. A supervisor can't
+watch that, so start the server file directly. For 9router:
+
+```sh
+exec node node_modules/9router/app/custom-server.js
+```
+
+9router needs Node.js 20.18.1 or newer.
+

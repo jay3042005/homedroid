@@ -1288,7 +1288,7 @@ class Dashboard(private val ctx: Context) {
             return Response.error(400, e.message ?: "invalid deployment")
         }
         // An uploaded project deploys once its archive arrives.
-        if (d.source == "git") ServerService.deploy(ctx, d.id)
+        if (d.source != "upload") ServerService.deploy(ctx, d.id)
         // The hook secrets are shown this once; only the token's hash is kept.
         return Response.json(d.toJson(null).put("token", deploys.issueToken(d.id)).put("webhookSecret", d.webhookSecret))
     }

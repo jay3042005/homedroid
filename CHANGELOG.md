@@ -9,6 +9,7 @@ What changed in each Homedroid release, newest first. Each release also has full
 - New root feature: install Homedroid's own updates as root (`pm install`), with no tap on the phone.
 - Updates and the AI runtime come from jay3042005/homedroid, whose releases are signed with its own key.
 - New module: Node-RED (`nodered/node-red:5.0.10-minimal`, port 1880), with an admin login set up before the port opens and telemetry off.
+- New deploy source: npm package. Deployments install a ready-built package from npm (name and version, range or tag), run its own command or one you set, and can update when a new version is published.
 
 See the [2.0.2 release notes](docs/releases/v2.0.2.md).
 
