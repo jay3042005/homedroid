@@ -416,7 +416,7 @@
   {
     "id": "immich",
     "name": "Immich",
-    "description": "Photo and video backup with the Immich phone apps. Face and object recognition are off: too heavy for phones.",
+    "description": "Photo and video backup with the Immich phone apps. Install Immich ML for face detection, facial recognition and smart search; it can run on this phone or another phone in your cluster.",
     "port": 2283,
     "setupNotice": true,
     "size": "≈ 1.6 GB",
@@ -490,6 +490,7 @@
           "REDIS_HOSTNAME": "127.0.0.1",
           "REDIS_PASSWORD": "{{secret}}",
           "IMMICH_MACHINE_LEARNING_ENABLED": "false",
+          "IMMICH_MACHINE_LEARNING_URL": "http://127.0.0.1:3003",
           "IMMICH_PORT": "2283"
         },
         "binds": [
@@ -507,6 +508,57 @@
       "path": "/data",
       "label": "Photo library"
     },
+    "update": {
+      "kind": "oci"
+    }
+  },
+  {
+    "id": "immich-ml",
+    "name": "Immich ML",
+    "description": "Face detection, facial recognition and smart search for Immich. Run it beside Immich or on another phone in your cluster, then add its address on port 3003 under Machine Learning settings in Immich and turn Machine Learning on.",
+    "port": 3003,
+    "openable": false,
+    "size": "≈ 800 MB",
+    "arches": [
+      "arm64",
+      "amd64"
+    ],
+    "images": {
+      "server": "ghcr.io/immich-app/immich-machine-learning:v3.2.4"
+    },
+    "install": "true",
+    "uninstall": "true",
+    "data": [],
+    "run": [],
+    "services": [
+      {
+        "name": "server",
+        "image": "server",
+        "env": {
+          "IMMICH_HOST": "0.0.0.0",
+          "IMMICH_PORT": "3003",
+          "MACHINE_LEARNING_WORKERS": "1",
+          "MACHINE_LEARNING_REQUEST_THREADS": "2",
+          "MACHINE_LEARNING_MODEL_TTL": "300",
+          "MACHINE_LEARNING_MODEL_INTER_OP_THREADS": "1",
+          "MACHINE_LEARNING_MODEL_INTRA_OP_THREADS": "2",
+          "MACHINE_LEARNING_MAX_BATCH_SIZE__FACIAL_RECOGNITION": "1",
+          "MACHINE_LEARNING_MAX_BATCH_SIZE__OCR": "1",
+          "MACHINE_LEARNING_MODEL_ARENA": "false"
+        },
+        "run": [
+          "python",
+          "-m",
+          "immich_ml"
+        ],
+        "binds": [
+          [
+            "@data/cache",
+            "/cache"
+          ]
+        ]
+      }
+    ],
     "update": {
       "kind": "oci"
     }

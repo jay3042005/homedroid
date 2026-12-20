@@ -143,7 +143,7 @@ release.
 
 Homedroid is **1.3.0**. Android 8.0+ is required. On Android 7 or older, installing the APK fails with
 "There was a problem parsing the package" because the phone is too old; it is not a damaged download. Use ARM64 for most modern phones;
-Immich, Home Assistant, Jellyfin and local llama.cpp need 64-bit; local llama.cpp also needs Android 10+. Per-ABI APKs are about 50 to 60 MB and the universal
+Immich, Immich ML, Home Assistant, Jellyfin and local llama.cpp need 64-bit; local llama.cpp also needs Android 10+. Per-ABI APKs are about 50 to 60 MB and the universal
 APK is larger. Apps and AI models download separately.
 
 | Phone | APK |
@@ -223,7 +223,8 @@ To use a self-hosted Headscale server instead of Tailscale's own, enter its `htt
 | Caddy | Serves `~/www` and hosted sites | 8080 |
 | Jellyfin | Media library with phone hardware encoding through MediaCodec | 8096 |
 | Audiobookshelf | Audiobook and podcast libraries with listening progress across devices | 13378 |
-| Immich | Photo/video backup; machine learning disabled | 2283 |
+| Immich | Photo/video backup; add Immich ML for faces and smart search | 2283 |
+| Immich ML | Face detection, facial recognition and smart search for Immich; runs beside Immich or on another phone (64-bit phones) | 3003 |
 | qBittorrent | Downloads into Jellyfin’s shared Media folder | 8081 |
 | aria2 | Lightweight torrent client for the same folder, driven by Radarr/Sonarr over RPC | 6800 |
 | Prowlarr | Torrent indexers in one place, synced to Radarr and Sonarr | 9696 |
@@ -301,7 +302,8 @@ each module card, and the phone app on each app.
 | Sonarr | 200–300 MB | low | Busier while importing downloads or rescanning a large library. |
 | Jellyseerr (Seerr) | 190–300 MB | low | Mostly idle; looks up movies and shows when you browse. |
 | Home Assistant | 300–500 MB | medium | Depends on your integrations; low for most homes. |
-| Immich | 0.8–1.5 GB | high | Thumbnails and video conversion after uploads use every core, then it settles. Face and object recognition stay off. |
+| Immich | 0.8–1.5 GB | high | Thumbnails and video conversion after uploads use every core, then it settles. Machine learning stays off unless you install Immich ML. |
+| Immich ML | 0.25–1.2 GB | high | Python and ONNX Runtime stay resident; models load on demand and unload after 5 minutes idle. On a 4 GB phone choose buffalo_s and keep Immich on another phone. |
 | AdGuard Home | 40–100 MB | low | Bigger blocklists use more memory. |
 | Eclipse Mosquitto | 5–15 MB (estimate) | low | Depends on connected devices and queued messages. |
 | Mail (Stalwart) | 80–200 MB | low | Spam checks add a little for each message. |
@@ -320,7 +322,8 @@ each module card, and the phone app on each app.
 
 Homedroid itself takes about 75 MB. As a rule of thumb, a phone with 3 GB of RAM runs the file
 server, Jellyfin, qBittorrent and a few small services comfortably. Add the whole media
-automation set and you want 4 GB; Immich or a local AI model want 6 GB or more. Android closes
+automation set and you want 4 GB; Immich or a local AI model want 6 GB or more. Immich ML adds
+0.25–1.2 GB and can run on another phone in your cluster. Android closes
 background apps when memory runs low, so leave some headroom.
 
 ## The phone app and dashboard
@@ -647,7 +650,15 @@ across restarts and updates. See the
 MediaCodec encoder where supported. Decoding, scaling, subtitle burn-in and HDR tone mapping
 still use software. Check your phone with your actual videos before promising it movie night.
 
-Immich backs up photos and videos, with machine learning (faces and smart search) disabled.
+Immich backs up photos and videos. Machine learning (face detection, facial recognition and smart
+search) stays off unless you install **Immich ML** on a 64-bit phone. It can run beside Immich or
+on another phone in your cluster: install it, then in Immich open **Administration** and expand
+**Machine Learning**, set the URL to `http://<phone-address>:3003` (`http://127.0.0.1:3003` on the
+same phone), turn **Machine Learning** on and save. The ML worker listens on port 3003 with no
+login of its own, so keep it on your LAN or tailnet and never publish it with Funnel. Models
+download on first use into the module's cache folder; on a 4 GB phone choose `buffalo_s` and keep
+Immich on another phone. Update Immich and Immich ML together: both images are pinned to the same
+version. Immich ML needs about 0.25–1.2 GB of RAM and roughly 800 MB of install space plus models.
 Home Assistant supports network and cloud integrations; the Linux app cannot access USB
 Zigbee/Z-Wave radios or Bluetooth. Homedroid installs **Home Assistant Core** (a Python
 environment inside Alpine) on 64-bit phones only: 32-bit ARM has no prebuilt Python wheels for
@@ -913,8 +924,9 @@ opt-in silent update above and does nothing unless you turn that setting on.
 
 - Android 8.0+; a 64-bit phone is recommended. Android 7.1 and older cannot install the APK and show
   "There was a problem parsing the package". Allow space for apps as well as media:
-  Jellyfin roughly 420 MB (2 GB free recommended), Immich roughly 1.6 GB and Home Assistant
-  roughly 900 MB. Sizes vary as upstream packages change.
+  Jellyfin roughly 420 MB (2 GB free recommended), Immich roughly 1.6 GB, Immich ML roughly
+  800 MB (models download on first use) and Home Assistant roughly 900 MB. Sizes vary as upstream
+  packages change.
 - Linux apps use proot. System-call-heavy work, such as package installation and databases,
   has overhead. This is not a replacement for full Linux hardware access.
 - Dashboard CPU is the load of Homedroid’s processes. Temperature is battery temperature and

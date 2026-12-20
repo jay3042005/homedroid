@@ -3838,7 +3838,7 @@ function spark(series, max, cls = ['']) {
 const rate = b => b < 1024 ? b + ' B/s' : b < 1048576 ? (b / 1024).toFixed(b < 10240 ? 1 : 0) + ' KB/s' : (b / 1048576).toFixed(1) + ' MB/s';
 // ---- Modules ---------------------------------------------------------------------------
 const MODULE_LOGOS = new Set([
-  'adguard', 'audiobookshelf', 'brightbean', 'filex', 'fireshare', 'homeassistant', 'immich', 'jellyfin', 'mosquitto',
+  'adguard', 'audiobookshelf', 'brightbean', 'filex', 'fireshare', 'homeassistant', 'immich', 'immich-ml', 'jellyfin', 'mosquitto',
   'node-red', 'opencode', 'opentubex-sync', 'prowlarr', 'qbittorrent', 'radarr', 'romm', 'seerr', 'sonarr', 'stalwart', 'syncthing',
   'tailscale', 'vaultwarden', 'ytptube',
 ]);
@@ -3932,6 +3932,18 @@ const localizedModules = {
       noticeSetup: 'Требуется первичная настройка — порт 13378 остаётся закрыт, пока вы не создадите логин администратора в Homedroid.',
       noticeReady: 'Аккаунт администратора создан; Audiobookshelf теперь доступен в вашей сети.',
     },
+  },
+  immich: {
+    en: {description: 'Photo and video backup with the Immich phone apps. Install Immich ML for face detection, facial recognition and smart search; it can run on this phone or another phone in your cluster.', note: 'Thumbnails and video conversion after uploads use every core, then it settles. Machine learning stays off unless you install Immich ML.'},
+    'pt-BR': {description: 'Backup de fotos e vídeos com os apps Immich para celular. Instale o Immich ML para ativar detecção de rostos, reconhecimento facial e busca inteligente; ele pode rodar neste celular ou em outro do cluster.', note: 'A criação de miniaturas e a conversão de vídeos após envios usam todos os núcleos e depois se acalmam. O aprendizado de máquina fica desligado a menos que você instale o Immich ML.'},
+    ar: {description: 'نسخ احتياطي للصور والفيديو عبر تطبيقات Immich للهاتف. ثبت Immich ML لتفعيل اكتشاف الوجوه والتعرف على الوجوه والبحث الذكي؛ ويمكن تشغيله على هذا الهاتف أو على هاتف آخر في مجموعتك.', note: 'يستخدم إنشاء الصور المصغرة وتحويل الفيديو بعد الرفع كل النوى ثم يهدأ. يبقى التعلم الآلي متوقفا ما لم تثبت Immich ML.'},
+    ru: {description: 'Резервное копирование фото и видео через приложения Immich. Установите Immich ML, чтобы включить обнаружение лиц, распознавание лиц и умный поиск; он может работать на этом телефоне или на другом телефоне кластера.', note: 'Создание миниатюр и преобразование видео после загрузки занимают все ядра, затем нагрузка спадает. Машинное обучение остаётся выключенным, пока вы не установите Immich ML.'},
+  },
+  'immich-ml': {
+    en: {description: 'Face detection, facial recognition and smart search for Immich. Run it beside Immich or on another phone in your cluster, then add its address on port 3003 under Machine Learning settings in Immich and turn Machine Learning on.', note: 'Python and ONNX Runtime stay resident; models load on demand and unload after 5 minutes idle. On a 4 GB phone choose buffalo_s and keep Immich on another phone.'},
+    'pt-BR': {description: 'Detecção de rostos, reconhecimento facial e busca inteligente para o Immich. Rode-o ao lado do Immich ou em outro celular do cluster, depois adicione o endereço dele na porta 3003 em Configurações de aprendizado de máquina do Immich e ative o aprendizado de máquina.', note: 'Python e ONNX Runtime ficam residentes; os modelos são carregados sob demanda e descarregados após 5 minutos ociosos. Em um celular de 4 GB escolha buffalo_s e mantenha o Immich em outro celular.'},
+    ar: {description: 'اكتشاف الوجوه والتعرف على الوجوه والبحث الذكي لـ Immich. شغله بجانب Immich أو على هاتف آخر في مجموعتك، ثم أضف عنوانه على المنفذ 3003 ضمن إعدادات التعلم الآلي في Immich وفعل التعلم الآلي.', note: 'تبقى Python وONNX Runtime في الذاكرة؛ تحمل النماذج عند الطلب وتفرغ بعد 5 دقائق من الخمول. على هاتف بـ 4 GB اختر buffalo_s وأبق Immich على هاتف آخر.'},
+    ru: {description: 'Обнаружение лиц, распознавание лиц и умный поиск для Immich. Запустите его рядом с Immich или на другом телефоне кластера, затем добавьте его адрес на порту 3003 в настройках машинного обучения Immich и включите машинное обучение.', note: 'Python и ONNX Runtime остаются в памяти; модели загружаются по требованию и выгружаются после 5 минут простоя. На телефоне с 4 GB выберите buffalo_s, а Immich держите на другом телефоне.'},
   },
   filex: {
     en: {description: 'Share files with links and file requests, manage accounts with per-folder access, and use WebDAV.', note: 'Indexing and thumbnail generation increase CPU use after large uploads.'},

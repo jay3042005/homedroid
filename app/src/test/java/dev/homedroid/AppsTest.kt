@@ -8,7 +8,7 @@ class AppsTest {
     @Test fun parsesRealCatalogWithValidUpdateSpecs() {
         val file = listOf(File("src/main/assets/apps.json"), File("app/src/main/assets/apps.json")).first(File::isFile)
         val catalog = Apps.parse(file.readText())
-        assertEquals(25, catalog.size)
+        assertEquals(26, catalog.size)
 
         val byId = catalog.associateBy { it.id }
         assertEquals("apk", byId.getValue("jellyfin").update.kind)
@@ -79,6 +79,16 @@ class AppsTest {
         assertEquals("oci", byId.getValue("seerr").update.kind)
         val immich = byId.getValue("immich")
         assertEquals("oci", immich.update.kind)
+        val immichMl = byId.getValue("immich-ml")
+        assertEquals("oci", immichMl.update.kind)
+        assertEquals(3003, immichMl.port)
+        assertFalse(immichMl.openable)
+        assertEquals(listOf("arm64", "amd64"), immichMl.arches)
+        assertEquals("ghcr.io/immich-app/immich-machine-learning:v3.2.4", immichMl.images["server"])
+        val immichMlServer = immichMl.services.single()
+        assertEquals("python", immichMlServer.run!!.first())
+        assertEquals("3003", immichMlServer.env["IMMICH_PORT"])
+        assertEquals("http://127.0.0.1:3003", immich.services.single { it.name == "server" }.env["IMMICH_MACHINE_LEARNING_URL"])
         val valkey = immich.services.single { it.name == "valkey" }
         assertEquals(listOf("/bin/sh", "-ec"), valkey.run!!.take(2))
         val valkeyScript = valkey.run[2]

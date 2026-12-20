@@ -100,7 +100,7 @@
       "name": "Which Android versions are supported?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Android 8.0 or newer is required. On Android 7 or older, installing the APK fails with \"There was a problem parsing the package\"; the phone is too old, and the download is not damaged. APKs are available for arm64-v8a, armeabi-v7a and x86_64, plus a universal build. A 64-bit phone is recommended; Immich, Home Assistant, Jellyfin and local llama.cpp models need one, and local models also need Android 10 or newer. Leave storage for the apps and media you install."
+        "text": "Android 8.0 or newer is required. On Android 7 or older, installing the APK fails with \"There was a problem parsing the package\"; the phone is too old, and the download is not damaged. APKs are available for arm64-v8a, armeabi-v7a and x86_64, plus a universal build. A 64-bit phone is recommended; Immich, Immich ML, Home Assistant, Jellyfin and local llama.cpp models need one, and local models also need Android 10 or newer. Leave storage for the apps and media you install."
       }
     },
     {
@@ -108,7 +108,7 @@
       "name": "How much RAM does Homedroid need?",
       "acceptedAnswer": {
         "@type": "Answer",
-        "text": "Homedroid itself uses about 75 MB. Each module adds its own share: SSH about 10 MB, Jellyfin 200–450 MB, Radarr and Sonarr about 200–300 MB each, Immich 0.8–1.5 GB. A 3 GB phone runs the file server, Jellyfin, qBittorrent and a few small services; the media automation set wants 4 GB, and Immich or a local AI model 6 GB or more. Modules you turn off use nothing."
+        "text": "Homedroid itself uses about 75 MB. Each module adds its own share: SSH about 10 MB, Jellyfin 200–450 MB, Radarr and Sonarr about 200–300 MB each, Immich 0.8–1.5 GB, Immich ML 0.25–1.2 GB. A 3 GB phone runs the file server, Jellyfin, qBittorrent and a few small services; the media automation set wants 4 GB, and Immich or a local AI model 6 GB or more. Immich ML can run on another phone in the cluster. Modules you turn off use nothing."
       }
     },
     {
@@ -301,11 +301,11 @@
 </details>
 <details>
 <summary>Which Android versions are supported?</summary>
-<p>Android 8.0 or newer is required. On Android 7 or older, installing the APK fails with &ldquo;There was a problem parsing the package&rdquo;; the phone is too old, and the download is not damaged. APKs are available for arm64-v8a, armeabi-v7a and x86_64, plus a universal build. A 64-bit phone is recommended; Immich, Home Assistant, Jellyfin and local llama.cpp models need one, and local models also need Android 10 or newer. Leave storage for the apps and media you install.</p>
+<p>Android 8.0 or newer is required. On Android 7 or older, installing the APK fails with &ldquo;There was a problem parsing the package&rdquo;; the phone is too old, and the download is not damaged. APKs are available for arm64-v8a, armeabi-v7a and x86_64, plus a universal build. A 64-bit phone is recommended; Immich, Immich ML, Home Assistant, Jellyfin and local llama.cpp models need one, and local models also need Android 10 or newer. Leave storage for the apps and media you install.</p>
 </details>
 <details>
 <summary>How much RAM does Homedroid need?</summary>
-<p>Homedroid itself uses about 75 MB. Each module adds its own share: SSH about 10 MB, Jellyfin 200–450 MB, Radarr and Sonarr about 200–300 MB each, Immich 0.8–1.5 GB. A 3 GB phone runs the file server, Jellyfin, qBittorrent and a few small services; the media automation set wants 4 GB, and Immich or a local AI model 6 GB or more. Modules you turn off use nothing. <a href="/#requirements">See every module</a>.</p>
+<p>Homedroid itself uses about 75 MB. Each module adds its own share: SSH about 10 MB, Jellyfin 200–450 MB, Radarr and Sonarr about 200–300 MB each, Immich 0.8–1.5 GB, Immich ML 0.25–1.2 GB. A 3 GB phone runs the file server, Jellyfin, qBittorrent and a few small services; the media automation set wants 4 GB, and Immich or a local AI model 6 GB or more. Immich ML can run on another phone in the cluster. Modules you turn off use nothing. <a href="/#requirements">See every module</a>.</p>
 </details>
 <details>
 <summary>Can I install other Linux software?</summary>
@@ -408,6 +408,10 @@
 <tr>
 <th scope="row">Immich</th>
 <td>2283</td>
+</tr>
+<tr>
+<th scope="row">Immich ML</th>
+<td>3003</td>
 </tr>
 <tr>
 <th scope="row">qBittorrent</th>

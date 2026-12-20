@@ -353,9 +353,9 @@
 <article class="feature">
 <span class="eyebrow">01 / MEDIA & STORAGE</span>
 <h3>Jellyfin on your Android phone</h3>
-<p>Stream your library with MediaCodec hardware encoding. Add qBittorrent, Radarr and Sonarr and new films and episodes land in it on their own; Jellyseerr is the request page. Immich backs up photos, with machine learning disabled.</p>
+<p>Stream your library with MediaCodec hardware encoding. Add qBittorrent, Radarr and Sonarr and new films and episodes land in it on their own; Jellyseerr is the request page. Immich backs up photos; add Immich ML for face detection, facial recognition and smart search.</p>
 <p>Listen to audiobooks and podcasts with Audiobookshelf and pick up where you left off on another device.</p>
-<span class="feature-meta">Jellyfin · Radarr · Sonarr · Immich · Audiobookshelf</span>
+<span class="feature-meta">Jellyfin · Radarr · Sonarr · Immich · Immich ML · Audiobookshelf</span>
 </article>
 <article class="feature">
 <span class="eyebrow">02 / YOUR FILES</span>
@@ -440,7 +440,7 @@
 <span class="eyebrow">WHAT IT NEEDS</span>
 <h2>How much phone<br>each module needs.</h2>
 </div>
-<p>A phone with 3 GB of RAM runs the file server, Jellyfin, qBittorrent and a few small services comfortably. The whole media automation set wants 4 GB; Immich or a local AI model want 6 GB or more. Modules you turn off use nothing.</p>
+<p>A phone with 3 GB of RAM runs the file server, Jellyfin, qBittorrent and a few small services comfortably. The whole media automation set wants 4 GB; Immich or a local AI model want 6 GB or more. Immich ML adds 0.25–1.2 GB and can run on another phone in your cluster. Modules you turn off use nothing.</p>
 </div>
 <details class="homepage-details">
 <summary>See memory and CPU by module</summary>
@@ -586,7 +586,13 @@
 <th scope="row">Immich</th>
 <td>0.8–1.5 GB</td>
 <td><span class="cpu high">high</span></td>
-<td>Thumbnails and video conversion after uploads use every core, then it settles. Face and object recognition stay off.</td>
+<td>Thumbnails and video conversion after uploads use every core, then it settles. Machine learning stays off unless you install Immich ML.</td>
+</tr>
+<tr>
+<th scope="row">Immich ML</th>
+<td>0.25–1.2 GB</td>
+<td><span class="cpu high">high</span></td>
+<td>Python and ONNX Runtime stay resident; models load on demand and unload after 5 minutes idle. On a 4 GB phone choose buffalo_s and keep Immich on another phone.</td>
 </tr>
 <tr>
 <th scope="row">AdGuard Home</th>
@@ -1098,7 +1104,7 @@
 </details>
 <details>
 <summary>Which Android versions are supported?</summary>
-<p>Android 8.0 or newer is required. On Android 7 or older, installing the APK fails with &ldquo;There was a problem parsing the package&rdquo;; the phone is too old, and the download is not damaged. APKs are available for arm64-v8a, armeabi-v7a and x86_64, plus a universal build. A 64-bit phone is recommended; Immich, Home Assistant, Jellyfin and local llama.cpp models need one, and local models also need Android 10 or newer. Leave storage for the apps and media you install.</p>
+<p>Android 8.0 or newer is required. On Android 7 or older, installing the APK fails with &ldquo;There was a problem parsing the package&rdquo;; the phone is too old, and the download is not damaged. APKs are available for arm64-v8a, armeabi-v7a and x86_64, plus a universal build. A 64-bit phone is recommended; Immich, Immich ML, Home Assistant, Jellyfin and local llama.cpp models need one, and local models also need Android 10 or newer. Leave storage for the apps and media you install.</p>
 </details>
 </div>
 </section>

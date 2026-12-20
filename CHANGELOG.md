@@ -3,6 +3,14 @@
 What changed in each Homedroid release, newest first. Each release also has fuller notes in
 [`docs/releases`](docs/releases) and on the [releases page](https://github.com/sudiptacmd/homedroid/releases).
 
+## 2.0.5
+
+- New module: Immich ML (`ghcr.io/immich-app/immich-machine-learning:v3.2.4`, port 3003) for face detection, facial recognition and smart search. It can run beside Immich or on another phone in the cluster, keeps models in the module cache and unloads them after 5 minutes idle.
+- Immich now points its Machine Learning URL at the local Immich ML worker; machine learning stays off until enabled in Immich settings.
+- Added Immich and Immich ML descriptions and resource notes to the Android app, dashboard, README, website and FAQ.
+
+See the [2.0.5 release notes](docs/releases/v2.0.5.md).
+
 ## 2.0.4
 
 - Fix module installs failing with `shim/apk: line 8: redir error` by using LF line endings for the progress shim scripts and normalizing them when written into Alpine.

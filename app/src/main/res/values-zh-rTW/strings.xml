@@ -585,6 +585,10 @@
     <string name="apps_opencode_resource_note">請求之間幾乎閒置；當助理建置或索引專案、或執行指令時，CPU 與記憶體用量會上升。</string>
     <string name="apps_brightbean_description">自架社群媒體排程、審核流程、收件匣與媒體庫，支援 10 個以上平台。請以「連線資訊」中的管理員帳號登入，並在第一次登入後變更密碼。首次安裝需要一些時間（約 450 MB，包含建置網頁資源）。</string>
     <string name="apps_brightbean_resource_note">PostgreSQL、Gunicorn 與背景 worker 會常駐記憶體；處理上傳媒體與排程貼文時會短暫提高 CPU 使用率。</string>
+    <string name="apps_immich_description">使用 Immich 手機應用程式備份相片與影片。安裝 Immich ML 可啟用人臉偵測、人臉辨識與智慧搜尋；它可以在這支手機或叢集中的另一支手機上執行。</string>
+    <string name="apps_immich_resource_note">上傳後建立縮圖與轉換影片會使用所有核心，之後便會平穩。除非安裝 Immich ML，否則機器學習功能維持關閉。</string>
+    <string name="apps_immich_ml_description">Immich 的人臉偵測、人臉辨識與智慧搜尋。可與 Immich 一起執行，或在叢集中的另一支手機上執行；接著在 Immich 的機器學習設定中填入連接埠 3003 的位址並開啟機器學習。</string>
+    <string name="apps_immich_ml_resource_note">Python 與 ONNX Runtime 會常駐；模型依需求載入，閒置 5 分鐘後卸載。4 GB 的手機請選擇 buffalo_s，並將 Immich 放在另一支手機上。</string>
     <string name="settings_repeater_unsupported">這支手機不支援訊號延伸器所需的 Wi-Fi Direct 功能</string>
     <string name="settings_repeater_error">無法建立 Wi-Fi 網路。請查看服務記錄以瞭解詳細資訊。</string>
     <string name="module_audiobookshelf_description">串流播放有聲書與 Podcast，並在各裝置間同步收聽進度。</string>

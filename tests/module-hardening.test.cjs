@@ -45,6 +45,36 @@ test('Romm and Immich pass the Valkey password to their clients', () => {
   assert.equal(byId.immich.services.find(s => s.name === 'server').env.REDIS_PASSWORD, '{{secret}}');
 });
 
+test('Immich ML is a closed worker pinned to the Immich version and Immich points to it', () => {
+  const immich = byId.immich, ml = byId['immich-ml'];
+  assert.ok(ml);
+  const version = /:([^:]+)$/.exec(immich.images.server)[1];
+  assert.equal(ml.images.server, `ghcr.io/immich-app/immich-machine-learning:${version}`);
+  assert.equal(ml.update.kind, 'oci');
+  assert.equal(ml.port, 3003);
+  assert.equal(ml.openable, false);
+  assert.equal(ml.install, 'true');
+  assert.equal(ml.uninstall, 'true');
+  assert.deepEqual(ml.arches, ['arm64', 'amd64']);
+  const svc = ml.services.find(s => s.name === 'server');
+  assert.equal(svc.image, 'server');
+  assert.equal(svc.env.IMMICH_HOST, '0.0.0.0');
+  assert.equal(svc.env.IMMICH_PORT, '3003');
+  assert.equal(svc.env.MACHINE_LEARNING_WORKERS, '1');
+  assert.equal(svc.env.MACHINE_LEARNING_REQUEST_THREADS, '2');
+  assert.equal(svc.env.MACHINE_LEARNING_MODEL_TTL, '300');
+  assert.equal(svc.env.MACHINE_LEARNING_MODEL_INTER_OP_THREADS, '1');
+  assert.equal(svc.env.MACHINE_LEARNING_MODEL_INTRA_OP_THREADS, '2');
+  assert.equal(svc.env.MACHINE_LEARNING_MAX_BATCH_SIZE__FACIAL_RECOGNITION, '1');
+  assert.equal(svc.env.MACHINE_LEARNING_MAX_BATCH_SIZE__OCR, '1');
+  assert.equal(svc.env.MACHINE_LEARNING_MODEL_ARENA, 'false');
+  assert.deepEqual(svc.binds, [['@data/cache', '/cache']]);
+  assert.deepEqual(svc.run, ['python', '-m', 'immich_ml']);
+  const server = immich.services.find(s => s.name === 'server');
+  assert.equal(server.env.IMMICH_MACHINE_LEARNING_URL, 'http://127.0.0.1:3003');
+  assert.equal(server.env.IMMICH_MACHINE_LEARNING_ENABLED, 'false');
+});
+
 test('Immich Postgres refuses password-less loopback, for new and existing data folders', () => {
   const pg = byId.immich.services.find(s => s.name === 'postgres');
   assert.match(pg.env.POSTGRES_INITDB_ARGS, /--auth-host=scram-sha-256/);

@@ -516,6 +516,25 @@ test('opentubex-sync installs as one closed card without a web page or connectio
   assert.equal(mod.hasConnection, false);
   assert.equal(mod.resources.ram, '20–40 MB');
 });
+test('immich-ml installs as a closed worker and Immich points at it', async t => {
+  const f = await fixture(t);
+  const before = (await f.request('modules')).data.apps.find(a => a.id === 'immich-ml');
+  assert.equal(before.installed, false);
+  assert.equal(before.port, 3003);
+  assert.equal(before.openable, false);
+  assert.match(before.description, /Face detection/);
+  const immich = (await f.request('modules')).data.apps.find(a => a.id === 'immich');
+  assert.match(immich.description, /Install Immich ML/);
+  assert.equal((await f.request('modules/immich-ml/install', 'POST')).status, 200);
+  await f.waitFor('job', data => !data.running);
+  await f.waitFor('modules', data => data.apps.find(a => a.id === 'immich-ml')?.state === 'running');
+  const mod = (await f.request('modules')).data.apps.find(a => a.id === 'immich-ml');
+  assert.deepEqual(mod.services, ['immich-ml-server']);
+  assert.equal(mod.hasConnection, false);
+  assert.equal(mod.resources.ram, '0.25–1.2 GB');
+  assert.equal(mod.resources.cpu, 'high');
+});
+
 test('ytptube installs as one card with a first-run notice and the downloads folder', async t => {
   const f = await fixture(t);
   const before = (await f.request('modules')).data.apps.find(a => a.id === 'ytptube');

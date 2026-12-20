@@ -33,6 +33,7 @@ at their original aspect ratios for the dashboard. Their license texts are also 
 | filex.png | [BRF-Tech/filex/web/public/favicon.svg](https://github.com/BRF-Tech/filex/blob/5c2050b950a1ff159228fcfcf77c08141843f048/web/public/favicon.svg) | MIT |
 | homeassistant.png | [home-assistant/frontend/public/static/icons/favicon-192x192.png](https://github.com/home-assistant/frontend/blob/fb36af8945d972744bc14c6b3c16bcd2e4e81995/public/static/icons/favicon-192x192.png) | Apache-2.0 |
 | immich.png | [immich-app/immich/design/immich-logo.svg](https://github.com/immich-app/immich/blob/97d81caa805c5ef512d7a4b838cf9abee49b3f05/design/immich-logo.svg) | AGPL-3.0 |
+| immich-ml.png | [immich-app/immich/design/immich-logo.svg](https://github.com/immich-app/immich/blob/97d81caa805c5ef512d7a4b838cf9abee49b3f05/design/immich-logo.svg) | AGPL-3.0 |
 | jellyfin.png | [jellyfin/jellyfin-ux/branding/SVG/icon-transparent.svg](https://github.com/jellyfin/jellyfin-ux/blob/69a2b7b1237732a134dd501ff55b9404cf2d1601/branding/SVG/icon-transparent.svg) | CC BY-SA 4.0 |
 | mosquitto.png | [eclipse-mosquitto/mosquitto/logo/mosquitto-logo-only.svg](https://github.com/eclipse-mosquitto/mosquitto/blob/6e68a2bd405bd8c87313e865ada9c954ded7ca32/logo/mosquitto-logo-only.svg) | EPL-2.0 or BSD-3-Clause |
 | node-red.png | [node-red/node-red/packages/node_modules/@node-red/editor-client/src/images/node-red-256.png](https://github.com/node-red/node-red/blob/f613ba109eff360a1c8f8cb9add7b39531c75f12/packages/node_modules/@node-red/editor-client/src/images/node-red-256.png) | Apache-2.0 |
@@ -63,7 +64,7 @@ user installs the corresponding app, and remain under their own licenses:
 
 - Alpine Linux and its packages (Jellyfin, qBittorrent, Valkey, Python, …): https://alpinelinux.org
 - Home Assistant and its Python dependencies: https://www.home-assistant.io
-- Immich server and database container images: https://immich.app
+- Immich server, database and machine learning container images (and Immich ML model files from Hugging Face on first use): https://immich.app
 - Node-RED container image (Apache-2.0, with Alpine Linux and Node.js inside under their own licenses): https://nodered.org
 - n8n container image: https://n8n.io. **n8n is not open source**: it is under n8n's Sustainable
   Use License (and enterprise terms for some features), which limits commercial use and

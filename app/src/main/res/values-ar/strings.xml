@@ -641,6 +641,10 @@
     <string name="apps_opencode_resource_note">شبه خامل بين الطلبات؛ وعندما يبني الوكيل مشروعًا أو يفهرسه أو ينفّذ أوامر يرتفع استهلاك المعالج والذاكرة.</string>
     <string name="apps_brightbean_description">جدولة منشورات الشبكات الاجتماعية والموافقات وصندوق الوارد ومكتبة الوسائط عبر أكثر من 10 منصات على هاتفك. سجّل الدخول بحساب المسؤول الظاهر في بيانات الاتصال وغيّر كلمة المرور بعد أول دخول. يستغرق التثبيت الأول بعض الوقت (نحو 450 ميغابايت، بما في ذلك بناء أصول الويب).</string>
     <string name="apps_brightbean_resource_note">يبقى PostgreSQL وGunicorn وعامل الخلفية في الذاكرة؛ وتستهلك معالجة الوسائط المرفوعة والمنشورات المجدولة قدرًا أكبر من المعالج لفترة وجيزة.</string>
+    <string name="apps_immich_description">نسخ احتياطي للصور والفيديو عبر تطبيقات Immich للهاتف. ثبت Immich ML لتفعيل اكتشاف الوجوه والتعرف على الوجوه والبحث الذكي؛ ويمكن تشغيله على هذا الهاتف أو على هاتف آخر في مجموعتك.</string>
+    <string name="apps_immich_resource_note">يستخدم إنشاء الصور المصغرة وتحويل الفيديو بعد الرفع كل النوى ثم يهدأ. يبقى التعلم الآلي متوقفا ما لم تثبت Immich ML.</string>
+    <string name="apps_immich_ml_description">اكتشاف الوجوه والتعرف على الوجوه والبحث الذكي لـ Immich. شغله بجانب Immich أو على هاتف آخر في مجموعتك، ثم أضف عنوانه على المنفذ 3003 ضمن إعدادات التعلم الآلي في Immich وفعل التعلم الآلي.</string>
+    <string name="apps_immich_ml_resource_note">تبقى Python وONNX Runtime في الذاكرة؛ تحمل النماذج عند الطلب وتفرغ بعد 5 دقائق من الخمول. على هاتف بـ 4 GB اختر buffalo_s وأبق Immich على هاتف آخر.</string>
     <string name="job_progress_download">جارٍ تنزيل %1$s</string>
     <string name="job_progress_download_plain">جارٍ التنزيل</string>
     <string name="job_progress_packages_download">جارٍ تنزيل الحزم</string>

@@ -175,6 +175,21 @@ test('the module catalog uses bundled app logos and meaningful fallback glyphs',
   assert.match(moduleAvatar('ssh'), /<i-terminal\/>/);
   assert.match(moduleAvatar('"/untrusted'), /<i-modules\/>/);
 });
+test('Immich and Immich ML card copy is translated for every dashboard locale', () => {
+  const start = script.indexOf('const localizedModules =');
+  const end = script.indexOf('const APP_LOGIN_COPY', start);
+  const ctx = vm.createContext({});
+  vm.runInContext(script.slice(start, end) + '\nthis.copy = localizedModules;', ctx);
+  for (const id of ['immich', 'immich-ml']) {
+    for (const locale of ['en', 'pt-BR', 'ar', 'ru']) {
+      assert.ok(ctx.copy[id][locale].description, `${id} ${locale} description`);
+      assert.ok(ctx.copy[id][locale].note, `${id} ${locale} note`);
+    }
+  }
+  assert.match(ctx.copy['immich-ml'].en.description, /Face detection/);
+  assert.notEqual(ctx.copy['immich-ml']['pt-BR'].description, ctx.copy['immich-ml'].en.description);
+});
+
 test('renderModules triggers ?check=1 once per selected phone and retries after failure', async () => {
   const start = script.indexOf('// ---- Modules');
   const end = script.indexOf('const findMod =', start);

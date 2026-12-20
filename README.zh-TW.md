@@ -30,7 +30,7 @@
 
 ## 下載
 
-目前版本為 **1.0.0**，需求為 Android 8.0 以上。Android 7 以下的手機安裝 APK 時會出現「There was a problem parsing the package」，這是因為手機版本過舊，並非檔案損毀。大多數較新的手機請選 ARM64；Immich 和本機 llama.cpp 需要 64 位元。各 ABI APK 約 50–60 MB，通用版較大。伺服器應用程式與 AI 模型會另外下載。
+目前版本為 **1.0.0**，需求為 Android 8.0 以上。Android 7 以下的手機安裝 APK 時會出現「There was a problem parsing the package」，這是因為手機版本過舊，並非檔案損毀。大多數較新的手機請選 ARM64；Immich、Immich ML 和本機 llama.cpp 需要 64 位元。各 ABI APK 約 50–60 MB，通用版較大。伺服器應用程式與 AI 模型會另外下載。
 
 | 手機 | APK |
 |---|---|
@@ -90,7 +90,8 @@ ssh -p 8022 <phone-ip> torrent list        # 查看進度
 | SSH 與 SFTP | 公開金鑰登入、檔案傳輸與 SSH 連接埠轉送 | 8022，可設定 |
 | Caddy | 代管 `~/www` 與網站 | 8080 |
 | Jellyfin | 媒體庫；支援透過 MediaCodec 使用手機硬體編碼 | 8096 |
-| Immich | 相片／影片備份；已停用機器學習 | 2283 |
+| Immich | 相片／影片備份；安裝 Immich ML 可啟用人臉與智慧搜尋 | 2283 |
+| Immich ML | 為 Immich 提供人臉偵測、人臉辨識與智慧搜尋；可與 Immich 同機執行或放在叢集中的另一支手機（64 位元） | 3003 |
 | qBittorrent | 將下載內容放入 Jellyfin 共用的 Media 資料夾 | 8081 |
 | aria2 | 輕量下載工具，可由 Radarr／Sonarr 透過 RPC 控制 | 6800 |
 | Prowlarr | 集中管理 Torrent 索引器，並同步至 Radarr／Sonarr | 9696 |
@@ -130,11 +131,12 @@ ssh -p 8022 <phone-ip> torrent list        # 查看進度
 | IPCam | 50–120 MB | 串流或錄影時耗電與發熱增加 |
 | llama.cpp 本機 AI | 模型大小 + 0.3–1 GB | 回答時使用多個 CPU 核心；1.5B 模型約需 1.5 GB，3B 約需 2.5 GB |
 | Jellyfin | 200–450 MB | 軟體轉碼可能使用所有核心 |
-| Immich | 0.8–1.5 GB | 上傳後建立縮圖和轉影片會使用多個核心；臉部與物件辨識關閉 |
+| Immich | 0.8–1.5 GB | 上傳後建立縮圖和轉影片會使用多個核心；除非安裝 Immich ML，否則機器學習關閉 |
+| Immich ML | 0.25–1.2 GB | Python 與 ONNX Runtime 常駐；模型依需求載入，閒置 5 分鐘後卸載。4 GB 手機請選 buffalo_s，並將 Immich 放在另一支手機 |
 | Home Assistant | 300–500 MB | 依整合項目而異 |
 | Minecraft（Paper） | 最多 1 GB Java Heap，另加 Java 用量 | 產生世界時 CPU 用量較高 |
 
-Homedroid 本身約使用 75 MB。一般來說，3 GB RAM 的手機可舒適執行檔案伺服器、Jellyfin、qBittorrent 和幾項小型服務；整套媒體自動化建議 4 GB；Immich 或本機 AI 建議 6 GB 以上。Android 記憶體不足時會關閉背景應用程式，請預留空間。
+Homedroid 本身約使用 75 MB。一般來說，3 GB RAM 的手機可舒適執行檔案伺服器、Jellyfin、qBittorrent 和幾項小型服務；整套媒體自動化建議 4 GB；Immich 或本機 AI 建議 6 GB 以上。Immich ML 另外使用 0.25–1.2 GB，可放在叢集中的另一支手機。Android 記憶體不足時會關閉背景應用程式，請預留空間。
 
 ## 手機應用程式與網頁控制台
 
@@ -213,7 +215,7 @@ Jellyfin 與 qBittorrent 共用 Media 資料夾；完成的下載會顯示於 Je
 
 **硬體轉碼只用於編碼端：** 支援的手機會使用 MediaCodec 編碼 H.264 和 HEVC。解碼、縮放、字幕燒錄及 HDR 色調映射仍使用軟體。請先用實際影片測試手機，再評估播放效果。
 
-Immich 可備份相片和影片，機器學習功能（人臉與智慧搜尋）已停用。Home Assistant 支援網路與雲端整合；Linux 應用程式無法使用 USB Zigbee／Z-Wave 無線電或 Bluetooth。IPCam 提供即時影像、拍攝和動態偵測片段。必須先在手機授予相機／麥克風存取權，手機重新啟動後也需要再次授權。
+Immich 可備份相片和影片。除非在 64 位元手機安裝 **Immich ML**，否則機器學習（人臉偵測、人臉辨識與智慧搜尋）維持關閉。Immich ML 可與 Immich 同機執行，或放在叢集中的另一支手機：安裝後，在 Immich 開啟 **Administration** 並展開 **Machine Learning**，將網址設為 `http://<手機位址>:3003`（同一支手機用 `http://127.0.0.1:3003`），開啟 **Machine Learning** 並儲存。ML 工作程序在連接埠 3003 上沒有自己的登入保護，請只留在區域網路或 Tailnet，不要用 Funnel 公開。模型會在首次使用時下載到模組的快取資料夾；4 GB 手機請選 `buffalo_s`，並將 Immich 放在另一支手機。Immich 與 Immich ML 請一起更新，兩者的映像固定在相同版本。Immich ML 需要約 0.25–1.2 GB 記憶體，以及約 800 MB 安裝空間（模型另計）。Home Assistant 支援網路與雲端整合；Linux 應用程式無法使用 USB Zigbee／Z-Wave 無線電或 Bluetooth。IPCam 提供即時影像、拍攝和動態偵測片段。必須先在手機授予相機／麥克風存取權，手機重新啟動後也需要再次授權。
 
 從「模組」安裝 **Eclipse Mosquitto** 作為智慧家庭訊息 Broker。在其卡片的 **Connection details** 或手機應用程式的 **Manage** 查看使用者名稱和系統產生的密碼。在 Home Assistant MQTT 整合或其他 MQTT 用戶端中，使用手機的區域網路或 Tailscale 位址及連接埠 `18830`。Broker 需要驗證，重新啟動後會保留訊息。預設 MQTT 監聽器使用未加密的 TCP，請只在可信任區域網路或加密 Tailnet 上使用。
 
@@ -275,7 +277,7 @@ Immich 可備份相片和影片，機器學習功能（人臉與智慧搜尋）�
 
 ## 需求與限制
 
-- Android 8.0 以上；建議使用 64 位元手機。Android 7.1 以下無法安裝 APK，並會顯示「There was a problem parsing the package」。除了媒體以外，請預留應用程式空間：Jellyfin 約 420 MB（建議至少剩餘 2 GB）、Immich 約 1.6 GB、Home Assistant 約 900 MB。大小會隨上游套件更新而異。
+- Android 8.0 以上；建議使用 64 位元手機。Android 7.1 以下無法安裝 APK，並會顯示「There was a problem parsing the package」。除了媒體以外，請預留應用程式空間：Jellyfin 約 420 MB（建議至少剩餘 2 GB）、Immich 約 1.6 GB、Immich ML 約 800 MB（模型首次使用時下載）、Home Assistant 約 900 MB。大小會隨上游套件更新而異。
 - Linux 應用程式使用 proot。安裝套件和資料庫等系統呼叫密集工作會有額外負擔，無法取代完整的 Linux 硬體存取。
 - 控制台 CPU 數值是 Homedroid 程序的負載。溫度數值包含電池溫度和溫控狀態，部分手機也會提供 CPU 溫度。
 - 省電模式可能停止伺服器。請依設定指引操作、在高負載時留意溫度並使用健康電池。Homedroid 不使用 root，無法增加充電上限控制。
