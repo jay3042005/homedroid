@@ -103,3 +103,10 @@ test('wget shim understands -qO and keeps the real exit code', () => {
   const r = run(t, `wget -qO ${out} https://example.test/b.tgz || echo "rc=$?"`, { HOMEDROID_JOB: '1', WGET_FAIL: '1' });
   assert.match(r.stdout, /rc=4/);
 });
+
+test('shim assets use LF line endings so Windows checkouts do not break shell redirects', () => {
+  for (const n of ['apk', 'wget']) {
+    const buf = fs.readFileSync(path.join(shimSrc, n));
+    assert.ok(!buf.includes(0x0d), `${n} must not contain CR bytes`);
+  }
+});

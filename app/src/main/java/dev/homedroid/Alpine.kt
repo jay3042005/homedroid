@@ -334,7 +334,11 @@ class Alpine(private val ctx: Context, private val paths: Paths) {
         dir.mkdirs()
         for (name in listOf("apk", "wget")) {
             val f = File(dir, name)
-            ctx.assets.open("shims/$name").use { input -> f.outputStream().use { input.copyTo(it) } }
+            // Normalize CRLF so a Windows checkout cannot break the shell redirect at the end.
+            val text = ctx.assets.open("shims/$name").use { input ->
+                input.readBytes().toString(Charsets.UTF_8).replace("\r\n", "\n")
+            }
+            f.writeText(text)
             f.setExecutable(true, false)
         }
     }
