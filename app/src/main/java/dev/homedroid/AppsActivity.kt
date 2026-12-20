@@ -628,7 +628,7 @@ class AppsActivity : MobileActivity() {
     private fun manageSheet(app: AppDef) {
         val s = design.sheet(app.name, "Port ${app.port} · ${app.size}")
         app.connection?.let { connection ->
-            connection.password(alpine.root, apps.dataDir(app))?.let { password ->
+            apps.connectionPassword(app, alpine.root)?.let { password ->
                 s.body.addView(design.text(getString(R.string.apps_connection_details, app.port, connection.username, password), TypeStyle.BodyMedium).apply {
                     setTextIsSelectable(true)
                 }, design.lp(bottom = Space.MD))

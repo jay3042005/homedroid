@@ -24,7 +24,7 @@ object SecretFileCore {
      * with it, the first capture group of the first match is (for config files that hold the
      * secret on one line). The secret must be 1..128 printable ASCII characters.
      */
-    fun read(alpineRoot: File, appDataDir: File?, path: String, pattern: Regex?): String? = try {
+    fun resolve(alpineRoot: File, appDataDir: File?, path: String): File? = try {
         val (base, rel) = if (path.startsWith("@data/")) {
             (appDataDir ?: return null) to path.removePrefix("@data/")
         } else {
@@ -32,8 +32,15 @@ object SecretFileCore {
         }
         val root = base.canonicalFile
         val file = File(root, rel).canonicalFile
+        if (file.toPath().startsWith(root.toPath())) file else null
+    } catch (_: IOException) {
+        null
+    }
+
+    fun read(alpineRoot: File, appDataDir: File?, path: String, pattern: Regex?): String? = try {
+        val file = resolve(alpineRoot, appDataDir, path) ?: return null
         val limit = if (pattern == null) MAX_PLAIN_BYTES else MAX_SCANNED_BYTES
-        if (!file.toPath().startsWith(root.toPath()) || !file.isFile || file.length() !in 1L..limit) null
+        if (!file.isFile || file.length() !in 1L..limit) null
         else extract(file.readText(), pattern)
     } catch (_: IOException) {
         null

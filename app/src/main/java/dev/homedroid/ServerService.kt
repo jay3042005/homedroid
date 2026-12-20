@@ -585,6 +585,7 @@ class ServerService : Service() {
             if (action == ACTION_CLEAR) {
                 if (!apps.isInstalled(app)) throw java.io.IOException("${app.name} isn't installed")
                 withAppStopped(app) {
+                    RootChroot.handBack(this)
                     wipe(app, apps, alpine, deleteLibrary)
                     // Recreates the default settings the install script writes.
                     val rc = alpine.run(app.install, Jobs::line, progress = true)
@@ -604,6 +605,7 @@ class ServerService : Service() {
                 // Stop affected apps first: packages and images are replaced under them. They stay
                 // installed throughout, even if the update fails half way or Android kills the app.
                 withAppsStopped(group.appIds, group.serviceNames) {
+                    RootChroot.handBack(this)
                     alpine.ensure(Jobs::line)
                     if (apkUpgrade) {
                         Jobs.line("Upgrading Alpine packages")
@@ -620,6 +622,7 @@ class ServerService : Service() {
                 val routeRemoved = removeTailscaleRoute(app)
                 reconcileSync()
                 if (routeRemoved) applyTailscaleAsync(paths)
+                RootChroot.handBack(this)
                 val rc = alpine.run(app.uninstall, Jobs::line)
                 // Images are just programs; the app's data lives in appdata/ and is kept.
                 for (key in app.images.keys) alpine.removeGuestHost(apps.imageDir(app, key))
@@ -709,6 +712,7 @@ class ServerService : Service() {
             Jobs.line("Resolved Paper ${build.stamp} (Java ${build.javaMajor})")
             Jobs.step("Installing Java ${build.javaMajor} and Paper ${build.stamp}")
             alpine.ensure(Jobs::line)
+            RootChroot.handBack(this)
             val rc = alpine.run(MinecraftCore.installBuildScript(build), Jobs::line)
             if (rc != 0) throw java.io.IOException("Paper install exited with $rc")
             null
@@ -743,6 +747,7 @@ class ServerService : Service() {
         PausedApps.during(group.appIds) {
             try {
                 removeDaemonsSync(group.serviceNames)
+                RootChroot.handBack(this)
                 var apkUpgradeError: String? = null
                 if (apkUpgrade) {
                     Jobs.line("Upgrading Alpine packages")
@@ -794,6 +799,7 @@ class ServerService : Service() {
         if (app.arches.isNotEmpty() && arch !in app.arches) {
             throw java.io.IOException("${app.name} isn't available for this phone's CPU ($arch)")
         }
+        RootChroot.handBack(this)
         alpine.ensure(Jobs::line)
         for ((key, ref) in app.images) {
             val dir = apps.imageDir(app, key)
@@ -907,6 +913,7 @@ class ServerService : Service() {
             // Off here too, so the copy doesn't race the fresh install.
             cfg.setDisabled(app.id, true)
             reconcileSync()
+            RootChroot.handBack(this)
 
             Jobs.line("Turning ${app.name} off on ${src.name}")
             call("POST", "/api/modules/${app.id}/disable")

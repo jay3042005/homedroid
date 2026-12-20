@@ -166,6 +166,10 @@ wait_up() { i=0; until up "$1"; do i=$((i + 1)); [ $i -gt 120 ] && return 1; sle
 # authenticated host settings API while Forms remains enabled, preserving all other settings.
 initial_login() (
   login="$R/var/lib/$1/.homedroid-password"
+  # A chroot daemon runs as root: its login file must belong to the app so the module card can
+  # read it. Under proot HOMEDROID_UID is unset and the file is already the app's.
+  give_to_app() { [ -n "${HOMEDROID_UID:-}" ] && chown "$HOMEDROID_UID" "$@" 2>/dev/null || true; }
+  give_to_app "$login"
   host=$(call "$1" GET /config/host/1 2>/dev/null) || return 1
   printf '%s' "$host" | jq -e '.id == 1 and .username == "" and .authenticationMethod == "forms" and .authenticationRequired == "enabled"' >/dev/null || return 0
   umask 077
@@ -174,6 +178,7 @@ initial_login() (
     [ "${#password}" -eq 32 ] || return 1
     printf '%s\n' "$password" > "$login.new" && mv "$login.new" "$login" || return 1
   fi
+  give_to_app "$login"
   # Pass the credential over stdin so the curl command line and logs do not contain it.
   printf '%s' "$host" | jq -ce --rawfile password "$login" '
     .username = "homedroid" | .password = ($password | rtrimstr("\n")) | .passwordConfirmation = .password

@@ -109,10 +109,10 @@ function serve(port, handler) {
   });
 }
 
-function run(args, ms = 20000) {
+function run(args, ms = 20000, env = {}) {
   return new Promise(resolve => {
     // Its own process group, so a timeout also stops the helper's background sleeps.
-    const child = spawn('sh', [SCRIPT, ...args], {env: {...process.env, MEDIA_STACK_ROOT: root}, detached: true});
+    const child = spawn('sh', [SCRIPT, ...args], {env: {...process.env, MEDIA_STACK_ROOT: root, ...env}, detached: true});
     let out = '';
     child.stdout.on('data', d => out += d);
     child.stderr.on('data', d => out += d);
@@ -459,6 +459,19 @@ test('first login repairs an empty Forms account and preserves existing accounts
   assert.equal((await run(['initial-login', 'radarr'])).code, 0);
   assert.equal(stores.radarr.hostWrites, 1);
   assert.equal(stores.radarr.host.username, 'existing-user');
+});
+
+test('initial-login keeps working when the chroot daemon sets HOMEDROID_UID', async () => {
+  const config = {id: 1, username: '', authenticationMethod: 'forms', authenticationRequired: 'enabled'};
+  stores.radarr.host = config;
+  const passwordFile = path.join(root, 'var/lib/radarr/.homedroid-password');
+  fs.rmSync(passwordFile, {force: true});
+  const uid = typeof process.getuid === 'function' ? process.getuid() : 10123;
+  const {code, out} = await run(['initial-login', 'radarr'], 20000, {HOMEDROID_UID: String(uid)});
+  assert.equal(code, 0, out);
+  const password = fs.readFileSync(passwordFile, 'utf8').trim();
+  assert.match(password, /^[0-9a-f]{32}$/);
+  assert.equal(stores.radarr.host.password, password);
 });
 
 test('an existing qBittorrent connection made without a login gets the login, once', async () => {

@@ -72,6 +72,15 @@ class Backups(context: Context) {
         Target(v.label, try { root.canonicalFile } catch (_: Exception) { root }, v)
     }
 
+    /** Hands files a chroot daemon created back to the app inside its private folders before archiving. */
+    private fun handBack(roots: List<AppArchive.Root>) {
+        val base = runCatching { ctx.filesDir.canonicalFile.toPath() }.getOrElse { ctx.filesDir.toPath() }
+        val dirs = roots.map { it.dir }.filter {
+            it.exists() && runCatching { it.canonicalFile.toPath().startsWith(base) }.getOrDefault(false)
+        }.map { it.path }
+        if (dirs.isNotEmpty()) RootChroot.handBack(ctx, dirs)
+    }
+
     /** The folder to write under, or why not: drive missing, or All files access not given. */
     private fun destinationFor(path: String): File {
         val all = targets()
@@ -137,6 +146,7 @@ class Backups(context: Context) {
     ): BackupsCore.Result {
         if (!apps.isInstalled(app)) throw IOException("${app.name} isn't installed")
         val roots = apps.archiveRoots(app, cfg, alpine, s.library)
+        handBack(roots)
         val dir = BackupsCore.backupDir(dest, app.id)
         // Never write the archive into what it is archiving (a library kept on the drive itself).
         if (roots.any { BackupsCore.isInside(dir, it.dir) }) throw IOException("The backup folder is inside ${app.name}'s own data; pick another destination")
@@ -157,7 +167,10 @@ class Backups(context: Context) {
         val partial = File(dir, BackupsCore.partialName(app.id, at))
         try {
             // Only this module's own services are stopped, and only while its archive is written.
-            pause(app) { writeArchive(roots, partial, bytes) }
+            pause(app) {
+                handBack(roots)
+                writeArchive(roots, partial, bytes)
+            }
             Files.move(partial.toPath(), final.toPath())
         } catch (e: Exception) {
             partial.delete()
@@ -214,6 +227,7 @@ class Backups(context: Context) {
             val fresh = !apps.isInstalled(app)
             if (fresh) { Jobs.line("Installing ${app.name} first"); install(app) }
             val roots = apps.archiveRoots(app, cfg, alpine, withLibrary)
+            handBack(roots)
             var pre: File? = null
             if (!fresh) {
                 // Keep what is there now, so a restore that goes wrong or was a mistake can be undone.
@@ -225,6 +239,7 @@ class Backups(context: Context) {
             }
             Jobs.line("Restoring ${file.name} (${mb(file.length())})")
             pause(app) {
+                handBack(roots)
                 if (pre != null) {
                     val partial = File(pre.path + ".${BackupsCore.PARTIAL_EXT}")
                     try {

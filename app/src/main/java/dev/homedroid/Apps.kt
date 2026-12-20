@@ -91,7 +91,7 @@ class AppDef(
 }
 
 /** The app directory: what can be installed, and what is. */
-class Apps(ctx: Context, private val paths: Paths) {
+class Apps(private val ctx: Context, private val paths: Paths) {
     val catalog: List<AppDef> = ctx.assets.open("apps.json").bufferedReader().use { parse(it.readText()) }
 
     private val dir = File(paths.root, "apps").also { it.mkdirs() }
@@ -141,12 +141,26 @@ class Apps(ctx: Context, private val paths: Paths) {
 
     fun installed() = catalog.filter(::isInstalled)
 
+    /** Reads a generated credential; if a chroot daemon left it root-owned, hands it back once and retries. */
+    private fun readSecret(alpineRoot: File, app: AppDef, path: String, pattern: Regex?): String? {
+        val dir = dataDir(app)
+        SecretFileCore.read(alpineRoot, dir, path, pattern)?.let { return it }
+        val file = SecretFileCore.resolve(alpineRoot, dir, path) ?: return null
+        if (!file.isFile || file.canRead()) return null
+        if (!RootChroot.handBack(ctx, listOf(file.path))) return null
+        return SecretFileCore.read(alpineRoot, dir, path, pattern)
+    }
+
     /** The app's notice with its login read from the files it keeps (never from its log); null if none or not generated yet. */
     fun fileNotice(app: AppDef, alpineRoot: File, mask: Boolean = false): String? {
         val text = app.noticeText ?: return null
         if (app.noticeFields.isEmpty()) return null
-        return NoticeCore.render(text, app.noticeFields, mask) { SecretFileCore.read(alpineRoot, dataDir(app), it.path, it.pattern) }
+        return NoticeCore.render(text, app.noticeFields, mask) { readSecret(alpineRoot, app, it.path, it.pattern) }
     }
+
+    /** The generated password for an app with connection details, if it has been created. */
+    fun connectionPassword(app: AppDef, alpineRoot: File): String? =
+        app.connection?.let { readSecret(alpineRoot, app, it.passwordPath, null) }
 
     fun markInstalled(app: AppDef, on: Boolean) {
         val marker = File(dir, app.id)

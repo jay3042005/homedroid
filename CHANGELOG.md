@@ -1,7 +1,14 @@
-# Changelog
+ # Changelog
 
-What changed in each Homedroid release, newest first. Each release also has fuller notes in
-[`docs/releases`](docs/releases) and on the [releases page](https://github.com/sudiptacmd/homedroid/releases).
+ What changed in each Homedroid release, newest first. Each release also has fuller notes in
+ [`docs/releases`](docs/releases) and on the [releases page](https://github.com/sudiptacmd/homedroid/releases).
+
+## 2.0.6
+
+- Fix module installs, updates, clears, uninstalls, backups, restores and moves failing with `Permission denied` when the Chroot root feature is on: root-owned files are handed back to the app before proot reads or writes them.
+- Fix missing generated logins for Radarr, Sonarr and Prowlarr under Chroot by handing the password file to the app; existing root-owned login files are also fixed when the module card is read.
+
+See the [2.0.6 release notes](docs/releases/v2.0.6.md).
 
 ## 2.0.5
 

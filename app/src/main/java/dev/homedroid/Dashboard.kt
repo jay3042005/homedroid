@@ -818,7 +818,7 @@ class Dashboard(private val ctx: Context) {
         val app = apps.catalog.firstOrNull { it.id == id && it.connection != null && apps.isInstalled(it) }
             ?: return Response.error(404, "No module connection details")
         val connection = checkNotNull(app.connection)
-        val password = connection.password(alpine.root, apps.dataDir(app))
+        val password = apps.connectionPassword(app, alpine.root)
             ?: return Response.error(404, "Default credentials are unavailable")
         return Response.json(JSONObject().put("port", app.port).put("username", connection.username).put("password", password),
             headers = mapOf("Cache-Control" to "no-store"))
@@ -1004,6 +1004,11 @@ class Dashboard(private val ctx: Context) {
         if (!cfg.isDisabled(app.id) || app.serviceNames.any { daemon(it) != null }) {
             return Response.error(409, "Turn ${app.name} off on ${cluster.name} first")
         }
+        val base = runCatching { paths.root.canonicalFile.toPath() }.getOrElse { paths.root.toPath() }
+        val dirs = roots.map { it.dir }.filter {
+            it.exists() && runCatching { it.canonicalFile.toPath().startsWith(base) }.getOrDefault(false)
+        }.map { it.path }
+        if (dirs.isNotEmpty()) RootChroot.handBack(ctx, dirs)
         return Response(200, ByteArray(0), "application/octet-stream", stream = { AppArchive.write(roots, it) })
     }
 

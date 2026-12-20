@@ -64,9 +64,12 @@ object RootChroot : RootFeature {
         val chrootBinds = alpine.chrootBinds(binds)
         prepareMountPoints(alpine.root, chrootBinds, aliasesFor(alpine.root))
         val su = RootCore.SU_PATHS.firstOrNull { File(it).exists() } ?: RootCore.SU_PATHS.first()
+        // A chroot daemon runs as root, so files it writes belong to root. It can hand credentials
+        // back to the app itself with HOMEDROID_UID (see media-stack.sh initial_login).
+        val envWithUid = baseEnv.plus(env).plus("HOMEDROID_UID" to Process.myUid().toString())
         return RootChrootCore.launchCommand(
             su, RootChrootCore.rootLauncherPath(ctx.packageName), name, alpine.root.path, workdir, aliasesFor(alpine.root), chrootBinds,
-            baseEnv.plus(env).map { (k, v) -> "$k=$v" } + argv,
+            envWithUid.map { (k, v) -> "$k=$v" } + argv,
         )
     }
 
@@ -236,10 +239,27 @@ object RootChroot : RootFeature {
     /** Where chroot daemons write as root: the rootfs and the modules' data folders. */
     private fun chownDirs(paths: Paths) = listOf(File(paths.root, "alpine").path, File(paths.root, "appdata").path)
 
+    /**
+     * Hands files a chroot daemon created back to the app, before proot reads or writes them.
+     * Defaults to the Alpine rootfs and appdata. A no-op when chroot is off; runs through
+     * [Root]'s worker so it cannot race another root command.
+     */
+    fun handBack(ctx: Context, dirs: Collection<String>? = null): Boolean {
+        val app = ctx.applicationContext
+        val root = Root.get(app)
+        if (!root.ready || !active(app)) return false
+        val existing = (dirs ?: chownDirs(Paths(app))).filter { File(it).exists() }
+        if (existing.isEmpty()) return false
+        val result = root.run(RootChrootCore.chownCommand(Process.myUid(), existing), 120_000)
+        if (result.code == RootCore.NO_SHELL_CODE) return false
+        if (!result.ok) {
+            Jobs.line("Chroot: could not hand files back to the app (${result.outcome.detail.ifEmpty { "exit ${result.code}" }})")
+        }
+        return result.ok
+    }
+
     /** Hands files a root daemon created back to the app, in the background. */
     private fun giveFilesBack(ctx: Context) {
-        val sh = shell ?: return
-        val dirs = chownDirs(Paths(ctx))
-        Thread({ runCatching { sh.run(RootChrootCore.chownCommand(Process.myUid(), dirs), 120_000) } }, "chroot-chown").apply { isDaemon = true; start() }
+        Thread({ runCatching { handBack(ctx) } }, "chroot-chown").apply { isDaemon = true; start() }
     }
 }

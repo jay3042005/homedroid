@@ -24,6 +24,14 @@ class ModuleConnectionCoreTest {
         }
     }
 
+    @Test fun resolveReturnsOnlyPathsInsideTheRoot() {
+        val root = tmp.newFolder("alpine")
+        val file = root.resolve("var/lib/app/pw").apply { parentFile?.mkdirs(); writeText("x\n") }
+        assertEquals(file.canonicalFile, SecretFileCore.resolve(root, null, "/var/lib/app/pw"))
+        assertNull(SecretFileCore.resolve(root, null, "/../outside"))
+        assertNull(SecretFileCore.resolve(root, null, "/var/lib/../../../outside"))
+    }
+
     @Test fun pathEscapesAndNonFilesAreRejected() {
         val root = tmp.newFolder("alpine")
         val outside = tmp.newFile("outside").apply { writeText("secret") }
