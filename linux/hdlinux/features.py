@@ -1,0 +1,887 @@
+"""Root features of the C65 branch, for Linux: charge current limit, thermal guard, Wi-Fi watchdog and zram.
+
+The app runs these through `su` (Root*.kt); homedroidd already runs as root, so they write /sys and
+/proc directly. Settings, validation and the /api/root JSON keep the app's shapes, so the dashboard's
+Root page works unchanged. Pure decisions live in plain functions with tests in tests/test_features.py.
+"""
+
+import glob
+import ipaddress
+import json
+import os
+import re
+import shutil
+import subprocess
+import threading
+import time
+
+from . import device
+
+
+class Invalid(Exception):
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.code = code
+
+
+class Outcome:
+    def __init__(self, ok: bool, code: str = "ok", detail: str = ""):
+        self.ok, self.code, self.detail = ok, code, detail[:300]
+
+    def json(self, at: float) -> dict:
+        return {"ok": self.ok, "code": self.code, "detail": self.detail, "time": int(at)}
+
+
+OK = Outcome(True)
+
+
+def unsupported(detail: str) -> Outcome:
+    return Outcome(False, "unsupported", detail)
+
+
+def failed(detail: str) -> Outcome:
+    return Outcome(False, "failed", detail)
+
+
+def _whole(v) -> int | None:
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or v != int(v):
+        return None
+    return int(v)
+
+
+def _read(path: str) -> str | None:
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return f.read().strip()
+    except OSError:
+        return None
+
+
+def _write(path: str, text: str) -> bool:
+    try:
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+        return True
+    except OSError:
+        return False
+
+
+class Feature:
+    id = ""
+    revert_on_stop = False
+    disable_on_apply_failure = False
+
+    def __init__(self, store):
+        # store: (feature id) -> dict persisted beside the config, for values to restore.
+        self.store = store
+
+    def settings(self, posted: dict, current: dict) -> dict:
+        return current
+
+    def apply(self, settings: dict) -> Outcome:
+        return OK
+
+    def revert(self, settings: dict) -> Outcome:
+        return OK
+
+    def status(self, settings: dict) -> dict:
+        return {}
+
+    def action(self, name: str, body: dict, settings: dict) -> Outcome | None:
+        return None
+
+    def stop(self) -> None:
+        pass
+
+
+# ---- charge current limit (RootChargeCurrentCore) -----------------------------------------------
+
+CC_MIN_MA, CC_MAX_MA, CC_DEFAULT_MA = 100, 6000, 1000
+CC_RECHECK_S = 300
+UNLIMITED_U32 = 4294967295
+# The same controls the app probes: MediaTek downstream kernels (the C65's Helio G85 included) first.
+CC_CONTROLS = [
+    ("/sys/class/power_supply/battery/constant_charge_current_max", "decimal_ua"),
+    ("/sys/class/power_supply/mtk-master-charger/constant_charge_current_max", "decimal_ua"),
+    ("/sys/devices/platform/charger/chg1_current", "hex_ua"),
+    ("/sys/bus/platform/drivers/charger/*/chg1_current", "hex_ua"),
+    ("/sys/class/power_supply/main/constant_charge_current_max", "decimal_ua"),
+]
+
+
+def cc_settings(posted: dict, current: dict) -> dict:
+    if "ma" in posted:
+        ma = _whole(posted["ma"])
+        if ma is None:
+            raise Invalid("invalid_ma", "The limit is a whole number of milliamps")
+    else:
+        ma = current.get("ma", CC_DEFAULT_MA)
+    if not CC_MIN_MA <= ma <= CC_MAX_MA:
+        raise Invalid("invalid_ma", f"The limit is {CC_MIN_MA} to {CC_MAX_MA} mA")
+    return {"ma": ma}
+
+
+def cc_encode(fmt: str, ua: int) -> str:
+    if fmt == "hex_ua":
+        return "ffffffff" if ua < 0 or ua >= UNLIMITED_U32 else format(ua, "x")
+    return str(ua)
+
+
+def cc_parse(text: str | None) -> int | None:
+    if text is None:
+        return None
+    t = text.split()[0] if text.split() else ""
+    try:
+        return int(t)
+    except ValueError:
+        try:
+            return int(t, 16)
+        except ValueError:
+            return None
+
+
+def cc_shown_ma(value: int | None) -> int | None:
+    if value is None or value < 0 or value >= UNLIMITED_U32:
+        return None
+    return value // 1000
+
+
+def cc_detect(root: str = "/") -> list[tuple[str, str, int | None]]:
+    found = []
+    for pattern, fmt in CC_CONTROLS:
+        for path in sorted(glob.glob(os.path.join(root, pattern.lstrip("/")))):
+            if os.path.exists(path):
+                found.append((path, fmt, cc_parse(_read(path))))
+    return found
+
+
+class ChargeCurrent(Feature):
+    id = "charge-current"
+    disable_on_apply_failure = True
+
+    def __init__(self, store, root: str = "/"):
+        super().__init__(store)
+        self.root = root
+        self.found = None
+        self.scanned = 0.0
+        self.applied_ma = None
+        self.timer = None
+        self.lock = threading.Lock()
+
+    def settings(self, posted, current):
+        return cc_settings(posted, current)
+
+    def scan(self):
+        found = cc_detect(self.root)
+        self.found = found[0] if found else None
+        self.scanned = time.time()
+
+    def _set(self, path: str, fmt: str, ua: int) -> int | None:
+        _write(path, cc_encode(fmt, ua) + "\n")
+        return cc_parse(_read(path))
+
+    def _apply_once(self, ma: int) -> Outcome:
+        if self.found is None:
+            self.scan()
+        if self.found is None:
+            return unsupported("No charge current control was found on this phone")
+        path, fmt, before = self.found
+        prev = self.store.get(self.id) or {}
+        if "value" not in prev:
+            self.store.set(self.id, {"path": path, "format": fmt, "value": before})
+        ua = ma * 1000
+        learned = (self.store.get(self.id) or {}).get("learned")
+        order = [learned] if learned else ["decimal_ua", "hex_ua"]
+        for f in order:
+            back = self._set(path, f, ua)
+            if back == ua:
+                s = self.store.get(self.id) or {}
+                s["learned"] = f
+                self.store.set(self.id, s)
+                self.found = (path, f, back)
+                self.applied_ma = ma
+                return OK
+        # Nothing took: put the old value back so the charger isn't left at 0 mA.
+        restore = before if before else UNLIMITED_U32
+        for f in (fmt, "hex_ua" if fmt == "decimal_ua" else "decimal_ua"):
+            if self._set(path, f, restore) == restore:
+                break
+        self.found = (path, fmt, cc_parse(_read(path)))
+        return failed(f"The kernel did not take {ma} mA on {path}")
+
+    def apply(self, settings):
+        with self.lock:
+            o = self._apply_once(settings.get("ma", CC_DEFAULT_MA))
+            if o.ok:
+                self._schedule(settings)
+            return o
+
+    def _schedule(self, settings):
+        if self.timer:
+            self.timer.cancel()
+        # Chargers reset the limit on replug; set it again every few minutes while it's on.
+        self.timer = threading.Timer(CC_RECHECK_S, lambda: self.apply(settings))
+        self.timer.daemon = True
+        self.timer.start()
+
+    def revert(self, settings):
+        with self.lock:
+            if self.timer:
+                self.timer.cancel()
+                self.timer = None
+            prev = self.store.get(self.id)
+            self.applied_ma = None
+            if not prev or "path" not in prev:
+                return OK
+            value = prev.get("value") or UNLIMITED_U32
+            fmt = prev.get("learned") or prev.get("format", "decimal_ua")
+            back = self._set(prev["path"], fmt, value)
+            self.store.set(self.id, {"learned": prev.get("learned")} if prev.get("learned") else {})
+            self.scan()
+            return OK if back == value or (value >= UNLIMITED_U32 and back in (UNLIMITED_U32, -1)) else failed("Could not restore the earlier limit")
+
+    def status(self, settings):
+        path, fmt, value = self.found or (None, None, None)
+        return {"control": path, "format": fmt, "currentMa": cc_shown_ma(value), "scanned": int(self.scanned),
+                "appliedMa": self.applied_ma, "recheckS": CC_RECHECK_S}
+
+    def action(self, name, body, settings):
+        if name != "scan":
+            return None
+        self.scan()
+        return OK if self.found else unsupported("No charge current control was found on this phone")
+
+    def stop(self):
+        if self.timer:
+            self.timer.cancel()
+
+
+# ---- thermal guard (RootThermalGuardCore) ---------------------------------------------------------
+
+TG_HIGH, TG_LOW, TG_MIN, TG_MAX, TG_GAP = 45, 40, 30, 60, 3
+TG_CHECK_S = 30
+_MODULE_ID = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
+
+
+def tg_settings(posted: dict, current: dict) -> dict:
+    base = tg_lenient(current)
+    high, low, modules = base["high"], base["low"], base["modules"]
+    if "high" in posted:
+        high = _whole(posted["high"])
+        if high is None or not TG_MIN <= high <= TG_MAX:
+            raise Invalid("invalid_temp", f"Temperatures are whole degrees from {TG_MIN} to {TG_MAX} °C")
+    if "low" in posted:
+        low = _whole(posted["low"])
+        if low is None or not TG_MIN <= low <= TG_MAX:
+            raise Invalid("invalid_temp", f"Temperatures are whole degrees from {TG_MIN} to {TG_MAX} °C")
+    if high - low < TG_GAP:
+        raise Invalid("invalid_band", f"Resume at least {TG_GAP} °C below the pause temperature")
+    if "modules" in posted:
+        a = posted["modules"]
+        if not isinstance(a, list) or len(a) > 64:
+            raise Invalid("invalid_modules", "modules is a list of module ids")
+        modules = []
+        for m in a:
+            if not isinstance(m, str) or not _MODULE_ID.fullmatch(m.strip()):
+                raise Invalid("invalid_modules", "modules is a list of module ids")
+            if m.strip() not in modules:
+                modules.append(m.strip())
+    return {"high": high, "low": low, "modules": modules}
+
+
+def tg_lenient(j: dict) -> dict:
+    high = j.get("high", TG_HIGH)
+    high = high if isinstance(high, int) and TG_MIN <= high <= TG_MAX else TG_HIGH
+    low = j.get("low", TG_LOW)
+    low = low if isinstance(low, int) and TG_MIN <= low <= TG_MAX and high - low >= TG_GAP else high - (TG_HIGH - TG_LOW)
+    mods = [m for m in j.get("modules", []) if isinstance(m, str) and _MODULE_ID.fullmatch(m)]
+    return {"high": high, "low": low, "modules": mods}
+
+
+def tg_decide(temp: float | None, paused: bool, s: dict) -> str | None:
+    """PAUSE at high, RESUME at low; a missing reading never pauses and releases a hold."""
+    if temp is None:
+        return "resume" if paused else None
+    if not paused and temp >= s["high"] and s["modules"]:
+        return "pause"
+    if paused and temp <= s["low"]:
+        return "resume"
+    return None
+
+
+class ThermalGuard(Feature):
+    id = "thermal-guard"
+    revert_on_stop = True
+
+    def __init__(self, store, modules, log, root: str = "/"):
+        """[modules]: the module manager (installed(), hold(key, ids), release(key))."""
+        super().__init__(store)
+        self.modules, self.log, self.root = modules, log, root
+        self.thread = None
+        self.stop_event = threading.Event()
+        self.held: list[str] = []
+        self.since = 0.0
+        self.last_temp = None
+        self.current = tg_lenient({})
+
+    def settings(self, posted, current):
+        return tg_settings(posted, current)
+
+    def _check(self):
+        s = self.current
+        temp = device.battery_temp_c(self.root)
+        self.last_temp = temp
+        d = tg_decide(temp, bool(self.held), s)
+        if d == "pause":
+            installed = {a.id for a in self.modules.installed()}
+            ids = [m for m in s["modules"] if m in installed]
+            if ids:
+                self.held, self.since = ids, time.time()
+                self.log(f"Thermal guard: battery at {temp:.1f} °C, pausing {', '.join(ids)}")
+                self.modules.hold("thermal-guard", ids)
+        elif d == "resume":
+            self.log("Thermal guard: no battery temperature, starting the paused modules again" if temp is None
+                     else f"Thermal guard: battery down to {temp:.1f} °C, starting the paused modules again")
+            self.held, self.since = [], 0.0
+            self.modules.release("thermal-guard")
+
+    def _loop(self):
+        while not self.stop_event.is_set():
+            try:
+                self._check()
+            except Exception as e:  # a broken read must not end the guard
+                self.log(f"Thermal guard: {e}")
+            self.stop_event.wait(TG_CHECK_S)
+
+    def apply(self, settings):
+        self.current = tg_lenient(settings)
+        if self.thread is None or not self.thread.is_alive():
+            self.stop_event.clear()
+            self.thread = threading.Thread(target=self._loop, name="thermal-guard", daemon=True)
+            self.thread.start()
+        if device.battery_temp_c(self.root) is None:
+            return unsupported("This phone reports no battery temperature in /sys/class/power_supply")
+        return OK
+
+    def revert(self, settings):
+        self.stop_event.set()
+        if self.held:
+            self.held = []
+            self.modules.release("thermal-guard")
+        return OK
+
+    def stop(self):
+        self.revert({})
+
+    def status(self, settings):
+        s = tg_lenient(settings)
+        t = self.last_temp if self.last_temp is not None else device.battery_temp_c(self.root)
+        return {"high": s["high"], "low": s["low"], "tempC": round(t, 1) if t is not None else None, "paused": self.held,
+                "since": int(self.since), "modules": [{"id": a.id, "name": a.name} for a in self.modules.installed()]}
+
+
+# ---- Wi-Fi watchdog (RootWifiWatchdogCore) --------------------------------------------------------
+
+WW_CHECK_S, WW_DEFAULT_FAILURES, WW_MIN, WW_MAX = 60, 3, 2, 10
+WW_IFACE = "wlan0"
+WW_BASE_BACKOFF_S, WW_MAX_BACKOFF_S = 300, 3600
+_IFACE = re.compile(r"[A-Za-z0-9_.-]{1,15}")
+
+
+def valid_ipv4(s: str) -> bool:
+    try:
+        ipaddress.IPv4Address(s)
+        return s.count(".") == 3
+    except ValueError:
+        return False
+
+
+def ww_settings(posted: dict, current: dict) -> dict:
+    base = ww_lenient(current)
+    if "failures" in posted:
+        f = _whole(posted["failures"])
+        if f is None or not WW_MIN <= f <= WW_MAX:
+            raise Invalid("invalid_failures", f"Failed checks before a restart is {WW_MIN} to {WW_MAX}")
+        base["failures"] = f
+    if "target" in posted:
+        t = posted["target"]
+        if not isinstance(t, str) or (t.strip() and not valid_ipv4(t.strip())):
+            raise Invalid("invalid_target", "The address to check is an IPv4 address, or empty for the gateway")
+        base["target"] = t.strip()
+    if "iface" in posted:
+        i = posted["iface"].strip() if isinstance(posted["iface"], str) else ""
+        if not _IFACE.fullmatch(i):
+            raise Invalid("invalid_iface", "The interface is a name like wlan0")
+        base["iface"] = i
+    return base
+
+
+def ww_lenient(j: dict) -> dict:
+    f = j.get("failures", WW_DEFAULT_FAILURES)
+    t = j.get("target", "")
+    i = j.get("iface", WW_IFACE)
+    return {
+        "failures": f if isinstance(f, int) and WW_MIN <= f <= WW_MAX else WW_DEFAULT_FAILURES,
+        "target": t.strip() if isinstance(t, str) and (not t.strip() or valid_ipv4(t.strip())) else "",
+        "iface": i.strip() if isinstance(i, str) and _IFACE.fullmatch(i.strip()) else WW_IFACE,
+    }
+
+
+def ww_parse_probe(addr_text: str, route_text: str, iface: str) -> tuple[str | None, str | None]:
+    """(address, gateway) of [iface] from `ip -4 -o addr show dev X` and `ip -4 route show table all`."""
+    address = gateway = None
+    m = re.search(r"\binet (\d+\.\d+\.\d+\.\d+)/", addr_text)
+    if m and valid_ipv4(m.group(1)):
+        address = m.group(1)
+    for line in route_text.splitlines():
+        t = line.split()
+        if not t or t[0] != "default":
+            continue
+        dev = t[t.index("dev") + 1] if "dev" in t and t.index("dev") + 1 < len(t) else None
+        via = t[t.index("via") + 1] if "via" in t and t.index("via") + 1 < len(t) else None
+        if dev == iface and via and valid_ipv4(via):
+            gateway = via
+            break
+    return address, gateway
+
+
+def ww_backoff_s(restarts: int) -> int:
+    s = WW_BASE_BACKOFF_S
+    for _ in range(max(0, restarts - 1)):
+        s = min(s * 2, WW_MAX_BACKOFF_S)
+    return s
+
+
+def ww_step(state: dict, health: str, now_ms: int, s: dict) -> tuple[dict, bool]:
+    """The state after a check that found [health], and whether to restart Wi-Fi now (RootWifiWatchdogCore.step)."""
+    if health == "wifi_off":
+        return {**state, "failures": 0}, False
+    if health == "up":
+        return {"failures": 0, "restarts": 0, "lastRestartAt": 0, "nextAllowedAt": 0}, False
+    failures = state["failures"] + 1
+    if failures >= s["failures"] and now_ms >= state["nextAllowedAt"]:
+        restarts = state["restarts"] + 1
+        return {"failures": 0, "restarts": restarts, "lastRestartAt": now_ms,
+                "nextAllowedAt": now_ms + ww_backoff_s(restarts) * 1000}, True
+    return {**state, "failures": failures}, False
+
+
+def _run(argv: list[str], timeout: int = 15) -> tuple[int, str]:
+    try:
+        p = subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
+        return p.returncode, p.stdout + p.stderr
+    except (OSError, subprocess.SubprocessError) as e:
+        return 127, str(e)
+
+
+class WifiWatchdog(Feature):
+    id = "wifi-watchdog"
+
+    def __init__(self, store, log):
+        super().__init__(store)
+        self.log = log
+        self.thread = None
+        self.stop_event = threading.Event()
+        self.current = ww_lenient({})
+        self.state = {"failures": 0, "restarts": 0, "lastRestartAt": 0, "nextAllowedAt": 0}
+        self.health = None
+        self.address = self.gateway = None
+        self.checked = 0.0
+
+    def settings(self, posted, current):
+        return ww_settings(posted, current)
+
+    @staticmethod
+    def wifi_on() -> bool | None:
+        """NetworkManager's radio switch, else rfkill; None when neither tells."""
+        if shutil.which("nmcli"):
+            rc, out = _run(["nmcli", "-t", "radio", "wifi"])
+            if rc == 0:
+                return out.strip() == "enabled"
+        for d in glob.glob("/sys/class/rfkill/rfkill*"):
+            if _read(os.path.join(d, "type")) == "wlan":
+                return _read(os.path.join(d, "soft")) == "0" and _read(os.path.join(d, "hard")) == "0"
+        return None
+
+    def restart_wifi(self, iface: str) -> bool:
+        """Off and on again in one go, so Wi-Fi is never left off."""
+        if shutil.which("nmcli"):
+            _run(["nmcli", "radio", "wifi", "off"])
+            time.sleep(3)
+            return _run(["nmcli", "radio", "wifi", "on"])[0] == 0
+        if shutil.which("iwctl"):
+            _run(["iwctl", "device", iface, "set-property", "Powered", "off"])
+            time.sleep(3)
+            return _run(["iwctl", "device", iface, "set-property", "Powered", "on"])[0] == 0
+        _run(["ip", "link", "set", "dev", iface, "down"])
+        time.sleep(3)
+        return _run(["ip", "link", "set", "dev", iface, "up"])[0] == 0
+
+    def _check(self):
+        s = self.current
+        iface = s["iface"]
+        on = self.wifi_on()
+        _, addr = _run(["ip", "-4", "-o", "addr", "show", "dev", iface])
+        _, routes = _run(["ip", "-4", "route", "show", "table", "all"])
+        self.address, self.gateway = ww_parse_probe(addr, routes, iface)
+        if on is False:
+            health = "wifi_off"
+        elif self.address is None:
+            health = "no_address"
+        elif self.gateway is None and not s["target"]:
+            health = "no_gateway"
+        else:
+            target = s["target"] or self.gateway
+            ok = _run(["ping", "-c", "1", "-W", "2", "-I", iface, target])[0] == 0
+            if not ok and self.gateway:
+                _, neigh = _run(["ip", "neigh", "show", self.gateway, "dev", iface])
+                ok = any(w in neigh.split() for w in ("REACHABLE", "DELAY", "PERMANENT", "NOARP"))
+            health = "up" if ok else "unreachable"
+        self.health, self.checked = health, time.time()
+        self.state, restart = ww_step(self.state, health, int(time.time() * 1000), s)
+        if restart:
+            self.log(f"Wi-Fi watchdog: {iface} is {health.replace('_', ' ')}, restarting Wi-Fi")
+            self.restart_wifi(iface)
+
+    def _loop(self):
+        while not self.stop_event.is_set():
+            try:
+                self._check()
+            except Exception as e:
+                self.log(f"Wi-Fi watchdog: {e}")
+            self.stop_event.wait(WW_CHECK_S)
+
+    def apply(self, settings):
+        self.current = ww_lenient(settings)
+        if not os.path.exists(f"/sys/class/net/{self.current['iface']}"):
+            return unsupported(f"There is no network interface named {self.current['iface']}")
+        if self.thread is None or not self.thread.is_alive():
+            self.stop_event.clear()
+            self.thread = threading.Thread(target=self._loop, name="wifi-watchdog", daemon=True)
+            self.thread.start()
+        return OK
+
+    def revert(self, settings):
+        self.stop_event.set()
+        return OK
+
+    def stop(self):
+        self.stop_event.set()
+
+    def status(self, settings):
+        s = ww_lenient(settings)
+        return {"iface": s["iface"], "health": self.health, "address": self.address, "gateway": self.gateway,
+                "target": s["target"] or self.gateway or "", "failures": self.state["failures"], "threshold": s["failures"],
+                "restarts": self.state["restarts"], "lastRestart": self.state["lastRestartAt"] // 1000,
+                "nextAllowed": self.state["nextAllowedAt"] // 1000, "checked": int(self.checked), "checkS": WW_CHECK_S,
+                "running": bool(self.thread and self.thread.is_alive())}
+
+
+# ---- zram (RootZramCore) -------------------------------------------------------------------------
+
+Z_SYSFS = "/sys/block/zram0"
+Z_DEVICE = "/dev/zram0"
+Z_SWAPPINESS = "/proc/sys/vm/swappiness"
+Z_MIN_MB, Z_MAX_MB, Z_MAX_SWAPPINESS = 128, 16384, 200
+Z_RAM_MARGIN_KB = 200 * 1024
+MIB = 1024 * 1024
+_ALGO = re.compile(r"[a-z0-9-]{1,24}")
+
+
+def z_settings(posted: dict, current: dict) -> dict:
+    base = z_lenient(current)
+    if "sizeMb" in posted:
+        v = _whole(posted["sizeMb"])
+        if v is None or not (v == 0 or Z_MIN_MB <= v <= Z_MAX_MB):
+            raise Invalid("invalid_size", f"The size is {Z_MIN_MB} to {Z_MAX_MB} MB, or 0 to leave it")
+        base["sizeMb"] = v
+    if "algorithm" in posted:
+        v = posted["algorithm"]
+        if not isinstance(v, str) or (v.strip() and not _ALGO.fullmatch(v.strip())):
+            raise Invalid("invalid_algorithm", "Unknown compression algorithm")
+        base["algorithm"] = v.strip()
+    if "swappiness" in posted:
+        v = _whole(posted["swappiness"])
+        if v is None or not (v == -1 or 0 <= v <= Z_MAX_SWAPPINESS):
+            raise Invalid("invalid_swappiness", f"Swappiness is 0 to {Z_MAX_SWAPPINESS}, or -1 to leave it")
+        base["swappiness"] = v
+    return base
+
+
+def z_lenient(j: dict) -> dict:
+    size = j.get("sizeMb", 0)
+    algo = j.get("algorithm", "")
+    sw = j.get("swappiness", -1)
+    return {
+        "sizeMb": size if isinstance(size, int) and (size == 0 or Z_MIN_MB <= size <= Z_MAX_MB) else 0,
+        "algorithm": algo.strip() if isinstance(algo, str) and (not algo.strip() or _ALGO.fullmatch(algo.strip())) else "",
+        "swappiness": sw if isinstance(sw, int) and (sw == -1 or 0 <= sw <= Z_MAX_SWAPPINESS) else -1,
+    }
+
+
+def z_algorithms(text: str | None) -> tuple[list[str], str | None]:
+    """`comp_algorithm` lists every algorithm and marks the one in use as [name]."""
+    algos, current = [], None
+    for w in (text or "").split():
+        if w.startswith("[") and w.endswith("]"):
+            w = w[1:-1]
+            current = w
+        algos.append(w)
+    return algos, current
+
+
+def z_swap(swaps_text: str) -> tuple[int, int] | None:
+    """(size kB, used kB) of zram0 in /proc/swaps."""
+    for line in swaps_text.splitlines()[1:]:
+        f = line.split()
+        if len(f) >= 4 and (f[0] == Z_DEVICE or f[0].endswith("/zram0")):
+            return int(f[2]), int(f[3])
+    return None
+
+
+class Zram(Feature):
+    id = "zram"
+    disable_on_apply_failure = True
+
+    def __init__(self, store, root: str = "/"):
+        super().__init__(store)
+        self.root = root
+        self.last = None
+        self.scanned = 0.0
+
+    def p(self, path: str) -> str:
+        return os.path.join(self.root, path.lstrip("/"))
+
+    def settings(self, posted, current):
+        return z_settings(posted, current)
+
+    def scan(self) -> dict:
+        if not os.path.exists(self.p(Z_SYSFS)) and self.root == "/":
+            _run(["modprobe", "zram", "num_devices=1"])
+        present = os.path.exists(self.p(Z_SYSFS + "/disksize"))
+        algos, algo = z_algorithms(_read(self.p(Z_SYSFS + "/comp_algorithm")))
+        disk = int(_read(self.p(Z_SYSFS + "/disksize")) or 0) if present else 0
+        sw = _read(self.p(Z_SWAPPINESS))
+        mem = device.meminfo(_read(self.p("/proc/meminfo")) or "")
+        swap = z_swap(_read(self.p("/proc/swaps")) or "")
+        self.last = {"present": present, "disksize": disk, "algorithms": algos, "algorithm": algo,
+                     "swappiness": int(sw) if sw and sw.isdigit() else None, "memTotalKb": mem.get("MemTotal"),
+                     "memAvailableKb": mem.get("MemAvailable"), "swap": swap}
+        self.scanned = time.time()
+        return self.last
+
+    def _resize(self, disksize: int, algorithm: str | None, swap_on: bool) -> Outcome:
+        _run(["swapoff", Z_DEVICE])
+        if not _write(self.p(Z_SYSFS + "/reset"), "1"):
+            return failed("Could not reset zram0 (is it still in use?)")
+        if algorithm and not _write(self.p(Z_SYSFS + "/comp_algorithm"), algorithm):
+            return failed(f"The kernel has no {algorithm} compression for zram")
+        if disksize > 0:
+            if not _write(self.p(Z_SYSFS + "/disksize"), str(disksize)):
+                return failed("The kernel did not take the zram size")
+            if swap_on:
+                rc, out = _run(["mkswap", Z_DEVICE])
+                if rc != 0:
+                    return failed(out)
+                rc, out = _run(["swapon", "-p", "100", Z_DEVICE])
+                if rc != 0:
+                    return failed(out)
+        return OK
+
+    def apply(self, settings):
+        s = z_lenient(settings)
+        scan = self.scan()
+        if not scan["present"]:
+            return unsupported("This phone has no zram device")
+        if not self.store.get(self.id):
+            self.store.set(self.id, {"disksize": scan["disksize"], "algorithm": scan["algorithm"] or "",
+                                     "swappiness": scan["swappiness"] if scan["swappiness"] is not None else -1,
+                                     "swapOn": scan["swap"] is not None})
+        want_size = s["sizeMb"] * MIB if s["sizeMb"] else scan["disksize"]
+        want_algo = s["algorithm"] or None
+        if want_size != scan["disksize"] or (want_algo and want_algo != scan["algorithm"]) or scan["swap"] is None and want_size:
+            used = scan["swap"][1] if scan["swap"] else 0
+            if used and (scan["memAvailableKb"] or 0) < used + Z_RAM_MARGIN_KB:
+                return failed("zram holds more than free memory can take back right now; try again later")
+            o = self._resize(want_size, want_algo, True)
+            if not o.ok:
+                return o
+        if s["swappiness"] >= 0 and not _write(self.p(Z_SWAPPINESS), str(s["swappiness"])):
+            return failed("Could not set swappiness")
+        self.scan()
+        return OK
+
+    def revert(self, settings):
+        prev = self.store.get(self.id)
+        if not prev:
+            return OK
+        scan = self.scan()
+        if scan["present"]:
+            o = self._resize(prev.get("disksize", 0), prev.get("algorithm") or None, prev.get("swapOn", False))
+            if not o.ok:
+                return o
+        if prev.get("swappiness", -1) >= 0:
+            _write(self.p(Z_SWAPPINESS), str(prev["swappiness"]))
+        self.store.set(self.id, {})
+        self.scan()
+        return OK
+
+    def status(self, settings):
+        s = self.last
+        return {
+            "present": bool(s and s["present"]),
+            "sizeMb": s["disksize"] // MIB if s else None,
+            "algorithm": s["algorithm"] if s else None,
+            "algorithms": s["algorithms"] if s else [],
+            "swappiness": s["swappiness"] if s else None,
+            "usedMb": s["swap"][1] // 1024 if s and s["swap"] else None,
+            "swapOn": bool(s and s["swap"]),
+            "memTotalMb": s["memTotalKb"] // 1024 if s and s["memTotalKb"] else None,
+            "memAvailableMb": s["memAvailableKb"] // 1024 if s and s["memAvailableKb"] else None,
+            "scanned": int(self.scanned),
+        }
+
+    def action(self, name, body, settings):
+        if name != "scan":
+            return None
+        return OK if self.scan()["present"] else unsupported("This phone has no zram device")
+
+
+# ---- the /api/root switchboard (Root.kt) ----------------------------------------------------------
+
+class Store:
+    """Values a feature must restore later, kept in one JSON file."""
+
+    def __init__(self, path: str):
+        self.path = path
+        self.lock = threading.Lock()
+
+    def _all(self) -> dict:
+        try:
+            with open(self.path, encoding="utf-8") as f:
+                return json.load(f)
+        except (OSError, ValueError):
+            return {}
+
+    def get(self, key: str):
+        with self.lock:
+            return self._all().get(key)
+
+    def set(self, key: str, value) -> None:
+        with self.lock:
+            d = self._all()
+            d[key] = value
+            tmp = self.path + ".new"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(d, f)
+            os.replace(tmp, self.path)
+
+
+class Root:
+    """GET/POST /api/root. homedroidd is root already, so the master switch only turns the features on or off."""
+
+    def __init__(self, config, features: list[Feature]):
+        self.config = config
+        self.features = {f.id: f for f in features}
+        self.last: dict[str, tuple[float, Outcome]] = {}
+        self.lock = threading.Lock()
+
+    def _cfg(self, fid: str) -> dict:
+        return self.config.get("rootFeatures", {}).get(fid, {"enabled": False, "settings": {}})
+
+    def _save(self, fid: str, entry: dict) -> None:
+        rf = dict(self.config.get("rootFeatures", {}))
+        rf[fid] = entry
+        self.config.set("rootFeatures", rf)
+
+    def start(self) -> None:
+        """Reapplies every feature that's on, after a boot or a restart of homedroidd."""
+        if not self.config.get("rootEnabled", True):
+            return
+        for fid, f in self.features.items():
+            c = self._cfg(fid)
+            if c.get("enabled"):
+                self._record(fid, f.apply(c.get("settings", {})))
+
+    def stop(self) -> None:
+        for fid, f in self.features.items():
+            c = self._cfg(fid)
+            if c.get("enabled") and f.revert_on_stop:
+                f.revert(c.get("settings", {}))
+            f.stop()
+
+    def _record(self, fid: str, o: Outcome) -> Outcome:
+        self.last[fid] = (time.time(), o)
+        return o
+
+    def json(self) -> dict:
+        out = {}
+        for fid, f in self.features.items():
+            c = self._cfg(fid)
+            try:
+                st = f.status(c.get("settings", {}))
+            except Exception:
+                st = {}
+            last = self.last.get(fid)
+            out[fid] = {"enabled": bool(c.get("enabled")), "settings": c.get("settings", {}), "status": st,
+                        "last": last[1].json(last[0]) if last else None}
+        enabled = self.config.get("rootEnabled", True)
+        return {"state": "granted" if enabled else "off", "enabled": enabled, "suFound": True,
+                "detail": "homedroidd runs as root on Linux", "features": out}
+
+    def handle(self, method: str, seg: list[str], body: dict) -> tuple[int, dict]:
+        with self.lock:
+            if method == "GET" and not seg:
+                return 200, self.json()
+            if method != "POST":
+                return 404, {"error": "No such root endpoint", "code": "not_found"}
+            if not seg:
+                if "enabled" not in body:
+                    return 400, {"error": 'Send "enabled"', "code": "invalid"}
+                on = bool(body["enabled"])
+                if not on:
+                    for fid, f in self.features.items():
+                        if self._cfg(fid).get("enabled"):
+                            self._record(fid, f.revert(self._cfg(fid).get("settings", {})))
+                self.config.set("rootEnabled", on)
+                if on:
+                    self.start()
+                return 200, self.json()
+            f = self.features.get(seg[0])
+            if f is None:
+                return 404, {"error": "No such root feature", "code": "no_feature"}
+            c = self._cfg(f.id)
+            ready = self.config.get("rootEnabled", True)
+            if len(seg) == 1:
+                settings = c.get("settings", {})
+                if "settings" in body:
+                    try:
+                        settings = f.settings(body.get("settings") or {}, settings)
+                    except Invalid as e:
+                        return 400, {"error": str(e), "code": e.code}
+                was = bool(c.get("enabled"))
+                on = bool(body["enabled"]) if "enabled" in body else was
+                if on and not ready:
+                    return 409, {"error": "Turn on root features first", "code": "no_root"}
+                self._save(f.id, {"enabled": on, "settings": settings})
+                o = None
+                if on:
+                    o = self._record(f.id, f.apply(settings))
+                elif was:
+                    o = self._record(f.id, f.revert(settings))
+                if on and o and not o.ok and (o.code == "unsupported" or f.disable_on_apply_failure and o.code == "failed"):
+                    self._save(f.id, {"enabled": False, "settings": settings})
+                out = self.json()
+                if o and not o.ok:
+                    return 502, {**out, "error": o.detail or o.code, "code": o.code}
+                return 200, out
+            if len(seg) == 2:
+                o = f.action(seg[1], body, c.get("settings", {}))
+                if o is None:
+                    return 404, {"error": "No such action", "code": "not_found"}
+                self._record(f.id, o)
+                out = self.json()
+                if not o.ok:
+                    return 502, {**out, "error": o.detail or o.code, "code": o.code}
+                return 200, out
+            return 404, {"error": "No such root endpoint", "code": "not_found"}

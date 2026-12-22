@@ -1,0 +1,76 @@
+#!/usr/bin/env python3
+"""homedroidd: Homedroid's server for a phone running Linux. Runs as root under systemd (homedroid.service)."""
+
+import argparse
+import os
+import secrets
+import signal
+import sys
+import threading
+
+sys.path.insert(0, os.environ.get("HOMEDROID_LIB", "/usr/lib/homedroid"))
+
+from hdlinux import VERSION  # noqa: E402
+from hdlinux.features import ChargeCurrent, Root, Store, ThermalGuard, WifiWatchdog, Zram  # noqa: E402
+from hdlinux.layout import Layout  # noqa: E402
+from hdlinux.modules import Config, Jobs, Modules  # noqa: E402
+from hdlinux.server import App, serve  # noqa: E402
+
+
+def ensure_password(layout: Layout) -> None:
+    """A random dashboard password on first start, readable by root only."""
+    if os.path.exists(layout.password_file):
+        return
+    os.makedirs(layout.state, exist_ok=True)
+    fd = os.open(layout.password_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(secrets.token_urlsafe(12) + "\n")
+    print(f"homedroidd: a dashboard password was created in {layout.password_file}", flush=True)
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="Homedroid for Linux")
+    ap.add_argument("--host", default=os.environ.get("HOMEDROID_HOST", "0.0.0.0"))
+    ap.add_argument("--port", type=int, default=int(os.environ.get("HOMEDROID_PORT", "8800")))
+    ap.add_argument("--version", action="version", version=VERSION)
+    args = ap.parse_args()
+    if os.geteuid() != 0:
+        print("homedroidd: run as root (it manages systemd units and /sys)", file=sys.stderr)
+        return 1
+
+    layout = Layout.from_env()
+    os.makedirs(layout.state, mode=0o700, exist_ok=True)
+    ensure_password(layout)
+    config = Config(layout.config)
+    config.set("port", args.port)
+    jobs = Jobs()
+    modules = Modules(layout, config, jobs)
+
+    def log(line: str) -> None:
+        print(line, flush=True)
+        jobs.line(line)
+
+    store = Store(os.path.join(layout.state, "root-features.json"))
+    root = Root(config, [ChargeCurrent(store), ThermalGuard(store, modules, log), WifiWatchdog(store, log), Zram(store)])
+
+    app = App(layout, config, modules, root, jobs)
+    httpd = serve(app, args.host, args.port)
+    print(f"homedroidd {VERSION}: dashboard on port {args.port}", flush=True)
+
+    # Units first, so modules come up while the root features settle.
+    threading.Thread(target=modules.reconcile, name="reconcile", daemon=True).start()
+    threading.Thread(target=root.start, name="root-features", daemon=True).start()
+
+    def stop(*_):
+        threading.Thread(target=httpd.shutdown, daemon=True).start()
+
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)
+    httpd.serve_forever()
+    root.stop()
+    # The module units are PartOf=homedroid.service: systemd stops them with it.
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

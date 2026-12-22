@@ -1,0 +1,22 @@
+[Unit]
+Description=Homedroid home server (dashboard and modules)
+Documentation=https://github.com/jay3042005/homedroid/tree/arch-linux-c65/linux
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/homedroidd
+Environment=PYTHONUNBUFFERED=1
+# Optional: HOMEDROID_PORT=8800, HOMEDROID_HOST=0.0.0.0
+EnvironmentFile=-/etc/homedroid.conf
+Restart=on-failure
+RestartSec=5s
+StateDirectory=homedroid
+StateDirectoryMode=0700
+# Stopping the server stops every module (their units are PartOf=homedroid.service), as on the phone app.
+KillMode=mixed
+TimeoutStopSec=60s
+
+[Install]
+WantedBy=multi-user.target

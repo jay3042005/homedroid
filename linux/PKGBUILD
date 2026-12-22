@@ -1,0 +1,33 @@
+# Homedroid for Linux, for Arch Linux ARM (built for the Poco C65, works on any aarch64 or x86_64 Arch).
+# Build on the phone:  cd linux && makepkg -si
+pkgname=homedroid-linux
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Homedroid's home server (dashboard, module catalog, root features) on a phone that runs Linux"
+arch=('aarch64' 'x86_64')
+url="https://github.com/jay3042005/homedroid"
+license=('GPL-3.0-only')
+makedepends=('git')
+depends=('python' 'systemd' 'iproute2' 'iputils' 'tar' 'util-linux')
+optdepends=(
+  'podman: modules that run from container images (Immich, n8n, Audiobookshelf and others)'
+  'networkmanager: Wi-Fi watchdog restarts Wi-Fi through nmcli'
+  'iwd: Wi-Fi watchdog restarts Wi-Fi through iwctl when NetworkManager is absent'
+  'openssh: the SSH & SFTP built-in module'
+  'tailscale: the Tailscale built-in module'
+)
+backup=('etc/homedroid.conf')
+source=("homedroid::git+https://github.com/jay3042005/homedroid.git#branch=arch-linux-c65")
+sha256sums=('SKIP')
+
+check() {
+  cd "$srcdir/homedroid/linux"
+  python -m unittest discover -s tests -t .
+}
+
+package() {
+  cd "$srcdir/homedroid"
+  sh linux/install.sh "$pkgdir"
+  install -d "$pkgdir/etc"
+  printf '# HOMEDROID_PORT=8800\n# HOMEDROID_HOST=0.0.0.0\n' > "$pkgdir/etc/homedroid.conf"
+}

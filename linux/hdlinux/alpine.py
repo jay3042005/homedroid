@@ -1,0 +1,182 @@
+"""The Alpine rootfs that module installs and Alpine-based module processes run in.
+
+Same rootfs, same apk scripts as the app (Alpine.kt), but entered with a real chroot through systemd
+(`systemd-run -p RootDirectory=`) instead of proot: Arch already runs as root on the phone.
+"""
+
+import hashlib
+import os
+import shutil
+import subprocess
+import tempfile
+import urllib.request
+
+from .layout import Layout
+from .units import BASE_ENV
+
+# Keep in step with AlpineBranchCore.TARGET / TARGET_VERSION / MINIROOTFS_SHA256 in the app;
+# tests/test_alpine.py fails when they drift.
+BRANCH = "3.25"
+VERSION = "3.25.0"
+MINIROOTFS_SHA256 = {
+    "aarch64": "d5b86450b26f7c28fd3a9384615e5b7054d1fb16addcabd8444478598dfb7672",
+    "armv7": "0bfc1d72e51e9549422457c6af82d9372bf9eb843da3750a81b74af71b05cc8f",
+    "x86_64": "2ca566adec81d9e0002c2a50366c3a139236bfc9b5763165fd02809613bab568",
+}
+
+MEDIA_STACK = "usr/local/lib/homedroid/media-stack"
+FFMPEG_SHIM = "usr/local/lib/homedroid/ffmpeg"
+AUDIOBOOKSHELF_BOOTSTRAP = "audiobookshelf-bootstrap.cjs"
+
+# Jellyfin's catalog entry turns on V4L2 encoding, which the app maps to Android's MediaCodec.
+# On Linux V4L2 is real; a phone kernel without a V4L2 memory-to-memory encoder gets software
+# encoding instead of a failed transcode.
+FFMPEG_SHIM_TEXT = """#!/bin/sh
+# Written by homedroidd on every start; edits are overwritten.
+ff=/usr/lib/jellyfin-ffmpeg/ffmpeg
+[ -x "$ff" ] || ff=/usr/bin/ffmpeg
+case " $* " in
+*_v4l2m2m*) ;;
+*) exec "$ff" "$@" ;;
+esac
+m2m=0
+for d in /sys/class/video4linux/video*; do
+	[ -e "$d/name" ] || continue
+	case "$(cat "$d/name")" in *[Ee]nc*) m2m=1 ;; esac
+done
+[ $m2m = 1 ] && exec "$ff" "$@"
+for arg do
+	shift
+	case $arg in
+	h264_v4l2m2m) arg=libx264 ;;
+	hevc_v4l2m2m) arg=libx265 ;;
+	esac
+	set -- "$@" "$arg"
+done
+exec "$ff" "$@"
+"""
+
+
+def arch() -> str:
+    m = os.uname().machine
+    return {"arm64": "aarch64", "armv8l": "armv7", "armv7l": "armv7", "amd64": "x86_64"}.get(m, m)
+
+
+def registry_arch() -> str:
+    """The architecture name container registries and apps.json "arches" use."""
+    return {"aarch64": "arm64", "x86_64": "amd64", "armv7": "arm"}.get(arch(), arch())
+
+
+class Alpine:
+    def __init__(self, layout: Layout):
+        self.layout = layout
+        self.root = layout.alpine
+
+    @property
+    def installed(self) -> bool:
+        return os.path.exists(os.path.join(self.root, "etc/alpine-release"))
+
+    def ensure(self, log) -> None:
+        """Downloads and unpacks the pinned minirootfs if needed, then refreshes per-boot files."""
+        if not self.installed:
+            a = arch()
+            want = MINIROOTFS_SHA256.get(a)
+            if not want:
+                raise RuntimeError(f"No pinned Alpine checksum for {a}")
+            name = f"alpine-minirootfs-{VERSION}-{a}.tar.gz"
+            url = f"https://dl-cdn.alpinelinux.org/alpine/v{BRANCH}/releases/{a}/{name}"
+            os.makedirs(self.layout.state, exist_ok=True)
+            log(f"Downloading Alpine {VERSION} ({a})…")
+            with tempfile.TemporaryDirectory(dir=self.layout.state) as tmp:
+                tgz = os.path.join(tmp, name)
+                h = hashlib.sha256()
+                with urllib.request.urlopen(url, timeout=60) as r, open(tgz, "wb") as out:
+                    while chunk := r.read(1 << 16):
+                        h.update(chunk)
+                        out.write(chunk)
+                if h.hexdigest() != want:
+                    raise RuntimeError("Alpine download is corrupt (checksum mismatch)")
+                log("Unpacking…")
+                partial = os.path.join(tmp, "rootfs")
+                os.makedirs(partial)
+                subprocess.run(["tar", "-xzpf", tgz, "-C", partial, "--numeric-owner"], check=True)
+                if os.path.lexists(self.root):
+                    # rm(1), not shutil: never follow the rootfs's absolute symlinks out to the host.
+                    subprocess.run(["rm", "-rf", "--one-file-system", self.root], check=True)
+                os.rename(partial, self.root)
+            log(f"Alpine {VERSION} installed")
+        for d in ("cdrom", "floppy", "usb"):
+            try:
+                os.rmdir(os.path.join(self.root, "media", d))
+            except OSError:
+                pass
+        self.refresh()
+
+    def refresh(self) -> None:
+        """Per-start files in the rootfs: DNS, hosts and Homedroid's helper scripts (Alpine.refresh in the app)."""
+        if not self.installed:
+            return
+        etc = os.path.join(self.root, "etc")
+        resolv = os.path.join(etc, "resolv.conf")
+        if os.path.lexists(resolv):
+            os.remove(resolv)
+        try:
+            with open("/etc/resolv.conf", encoding="utf-8") as f:
+                text = f.read()
+        except OSError:
+            text = ""
+        if "nameserver" not in text or "127.0.0.53" in text and not _resolved_stub_reachable():
+            text = "nameserver 1.1.1.1\nnameserver 9.9.9.9\n"
+        with open(resolv, "w", encoding="utf-8") as f:
+            f.write(text)
+        hosts = os.path.join(etc, "hosts")
+        if not os.path.exists(hosts) or os.path.getsize(hosts) == 0:
+            with open(hosts, "w", encoding="utf-8") as f:
+                f.write("127.0.0.1 localhost\n::1 localhost\n")
+        self._install_file(self.layout.asset("media-stack.sh"), os.path.join(self.root, MEDIA_STACK), 0o755)
+        shim = os.path.join(self.root, FFMPEG_SHIM)
+        os.makedirs(os.path.dirname(shim), exist_ok=True)
+        with open(shim, "w", encoding="utf-8") as f:
+            f.write(FFMPEG_SHIM_TEXT)
+        os.chmod(shim, 0o755)
+        probe = os.path.join(os.path.dirname(shim), "ffprobe")
+        if os.path.lexists(probe):
+            os.remove(probe)
+        os.symlink("/usr/lib/jellyfin-ffmpeg/ffprobe", probe)
+        os.makedirs(self.layout.helpers, exist_ok=True)
+        self._install_file(self.layout.asset(AUDIOBOOKSHELF_BOOTSTRAP),
+                           os.path.join(self.layout.helpers, AUDIOBOOKSHELF_BOOTSTRAP), 0o755)
+
+    @staticmethod
+    def _install_file(src: str, dst: str, mode: int) -> None:
+        if not os.path.exists(src):
+            return
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        tmp = dst + ".new"
+        shutil.copyfile(src, tmp)
+        os.chmod(tmp, mode)
+        os.replace(tmp, dst)
+
+    def command(self, script: str, env: dict[str, str] | None = None, binds: list[tuple[str, str]] | None = None) -> list[str]:
+        """argv that runs [script] with /bin/sh inside the rootfs, as root, on the host network."""
+        argv = ["systemd-run", "--wait", "--pipe", "--quiet", "--collect", "--service-type=exec",
+                "-p", f"RootDirectory={self.root}", "-p", "MountAPIVFS=yes", "-p", "WorkingDirectory=/root"]
+        for host, guest in binds or []:
+            argv += ["-p", f"BindPaths={host}:{guest}"]
+        for k, v in {**BASE_ENV, **(env or {})}.items():
+            argv += [f"--setenv={k}={v}"]
+        return argv + ["/bin/sh", "-c", script]
+
+    def run(self, script: str, log, env: dict[str, str] | None = None, binds: list[tuple[str, str]] | None = None) -> int:
+        """Runs [script] in Alpine and sends every output line to [log]; returns the exit status."""
+        p = subprocess.Popen(self.command(script, env, binds), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT, text=True, errors="replace")
+        assert p.stdout is not None
+        for line in p.stdout:
+            log(line.rstrip("\n"))
+        return p.wait()
+
+
+def _resolved_stub_reachable() -> bool:
+    # The host network is shared, so systemd-resolved's stub answers inside the chroot as well.
+    return os.path.exists("/run/systemd/resolve/stub-resolv.conf")

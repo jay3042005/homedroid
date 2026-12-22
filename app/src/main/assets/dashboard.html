@@ -7580,8 +7580,10 @@ async function renderOverview() {
   const d = await api('overview');
   ovData = d; noteJob(d.modules.job);
   const s = d.status, mt = s.metrics;
-  $('#sideDevice').textContent = `${s.model} · Android ${s.android}`;
-  setHTML($('#ovSub'), `${esc(s.model)} · Android ${esc(s.android)} · up ${ago(s.uptime)}`);
+  // Homedroid for Linux sends "os" (distribution and kernel) in place of an Android version.
+  const osLabel = s.os || `Android ${s.android}`;
+  $('#sideDevice').textContent = `${s.model} · ${osLabel}`;
+  setHTML($('#ovSub'), `${esc(s.model)} · ${esc(osLabel)} · up ${ago(s.uptime)}`);
   push('cpu', mt.cpu); push('rx', mt.rxBps); push('tx', mt.txBps);
   paintInspector(d); renderDash();
   await paintWidgets();

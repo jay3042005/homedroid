@@ -1,0 +1,420 @@
+"""The dashboard and its /api, served the way Dashboard.kt serves them, for the routes Linux supports.
+
+The page is the app's own dashboard.html, unchanged apart from showing the OS name. Routes the Linux
+version doesn't have yet answer 404 with a JSON error, which the page shows as a message.
+"""
+
+import gzip
+import hmac
+import json
+import os
+import re
+import secrets
+import socket
+import subprocess
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlsplit, parse_qs
+
+from . import VERSION, device, units
+from .features import Root
+from .modules import CORE, Modules
+
+COOKIE = "homedroid_session"
+SESSION_S = 30 * 86400
+SECURITY_HEADERS = {
+    "Content-Security-Policy": "default-src 'self'; img-src 'self' blob:; style-src 'self' 'unsafe-inline'; "
+                               "script-src 'self' 'unsafe-inline'; object-src 'none'; frame-src http: https:; "
+                               "base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "no-referrer",
+}
+VENDOR = {"xterm.js", "xterm.css", "addon-fit.js", "JetBrainsMono-Regular.woff2"}
+# Menus a browser can open directly (DirectLinksCore): same page, same login.
+PAGE_PATHS = re.compile(r"^/(overview|modules|apps|services|logs|settings|root|files|ai|deploys|network|cluster)/?$")
+MAX_BODY = 1 << 20
+
+
+class Auth:
+    """Sessions and a growing wait after wrong passwords (AuthSecurity, simplified)."""
+
+    def __init__(self, password_file: str):
+        self.password_file = password_file
+        self.sessions: dict[str, float] = {}
+        self.failures: dict[str, tuple[int, float]] = {}
+        self.lock = threading.Lock()
+
+    def password(self) -> str:
+        with open(self.password_file, encoding="utf-8") as f:
+            return f.read().strip()
+
+    def check(self, client: str, given: str) -> tuple[bool, int]:
+        with self.lock:
+            n, until = self.failures.get(client, (0, 0.0))
+            if until > time.time():
+                return False, int(until - time.time()) + 1
+            pw = self.password()
+            if pw and hmac.compare_digest(given.encode(), pw.encode()):
+                self.failures.pop(client, None)
+                return True, 0
+            n += 1
+            wait = 0 if n < 5 else min(300, 2 ** (n - 4) * 15)
+            self.failures[client] = (n, time.time() + wait)
+            return False, wait
+
+    def new_session(self) -> str:
+        token = secrets.token_urlsafe(32)
+        with self.lock:
+            self.sessions[token] = time.time() + SESSION_S
+        return token
+
+    def valid(self, token: str | None) -> bool:
+        if not token:
+            return False
+        with self.lock:
+            exp = self.sessions.get(token)
+            if exp is None:
+                return False
+            if exp < time.time():
+                del self.sessions[token]
+                return False
+            return True
+
+    def logout(self, token: str | None) -> None:
+        with self.lock:
+            self.sessions.pop(token or "", None)
+
+
+class App:
+    def __init__(self, layout, config, modules: Modules, root: Root, jobs):
+        self.layout = layout
+        self.config = config
+        self.modules = modules
+        self.root = root
+        self.jobs = jobs
+        self.auth = Auth(layout.password_file)
+        self.metrics = device.Metrics()
+        node = config.get("nodeId")
+        if not node:
+            node = secrets.token_hex(8)
+            config.set("nodeId", node)
+        self.node_id = node
+        with open(layout.asset("dashboard.html"), "rb") as f:
+            self.page = f.read()
+        self.page_gz = gzip.compress(self.page)
+        self.etag = f'"{VERSION}-{len(self.page)}-{int(os.path.getmtime(layout.asset("dashboard.html")))}"'
+
+    def status(self) -> dict:
+        return device.status(self.metrics, self.layout.state, VERSION, self.node_id, socket.gethostname())
+
+    def settings(self) -> dict:
+        return {"autostart": True, "cameraEnabled": False, "wolEnabled": False, "irEnabled": False,
+                "dashboardPort": self.config.get("port", 8800), "sshPort": 22, "webPort": 8080, "appsDns": "",
+                "memoryOnlyLogs": False, "viewerPasswordSet": False, "platform": "linux"}
+
+
+def _json(o) -> bytes:
+    return json.dumps(o, separators=(",", ":")).encode()
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "homedroidd"
+    protocol_version = "HTTP/1.1"
+    app: App  # set on the class by serve()
+
+    def log_message(self, fmt, *args):  # quiet: the journal gets only errors
+        pass
+
+    # ---- plumbing ---------------------------------------------------------------------------------
+
+    def send(self, status: int, body: bytes, ctype: str, headers: dict | None = None) -> None:
+        self.send_response(status)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def json(self, o, status: int = 200, headers: dict | None = None) -> None:
+        self.send(status, _json(o), "application/json; charset=utf-8", {"Cache-Control": "no-store", **(headers or {})})
+
+    def error(self, status: int, message: str) -> None:
+        self.json({"error": message}, status)
+
+    def ok(self) -> None:
+        self.json({"ok": True})
+
+    def body_json(self) -> dict:
+        raw = self.body
+        if not raw:
+            return {}
+        o = json.loads(raw)
+        if not isinstance(o, dict):
+            raise ValueError("Expected a JSON object")
+        return o
+
+    def cookie(self) -> str | None:
+        for part in (self.headers.get("Cookie") or "").split(";"):
+            k, _, v = part.strip().partition("=")
+            if k == COOKIE:
+                return v
+        return None
+
+    def bearer(self) -> str | None:
+        h = self.headers.get("Authorization") or ""
+        return h[7:].strip() if h.lower().startswith("bearer ") else None
+
+    def browser_allowed(self) -> bool:
+        """AuthSecurity.browserAllowed: same-origin only; writes need the page's own header."""
+        if self.headers.get("Sec-Fetch-Site") == "cross-site":
+            return False
+        origin = self.headers.get("Origin")
+        if origin:
+            u = urlsplit(origin)
+            if u.scheme not in ("http", "https") or u.netloc.lower() != (self.headers.get("Host") or "").lower():
+                return False
+        return self.command in ("GET", "HEAD") or self.headers.get("X-Homedroid-Request") == "1" or self.bearer() is not None
+
+    # ---- verbs ------------------------------------------------------------------------------------
+
+    def do_GET(self):
+        self.route()
+
+    def do_HEAD(self):
+        self.route()
+
+    def do_POST(self):
+        self.route()
+
+    def do_PUT(self):
+        self.route()
+
+    def do_DELETE(self):
+        self.route()
+
+    def route(self):
+        try:
+            self._route()
+        except BrokenPipeError:
+            pass
+        except Exception as e:  # never leave the browser hanging
+            try:
+                self.error(500, str(e) or type(e).__name__)
+            except Exception:
+                pass
+
+    def _route(self):
+        app = self.app
+        # Read the whole body first: an answer sent before it would leave it to be parsed as the next request.
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            n = -1
+        if n < 0 or n > MAX_BODY:
+            self.close_connection = True
+            return self.error(413, "Request body is too large")
+        self.body = self.rfile.read(n) if n else b""
+        url = urlsplit(self.path)
+        path, query = url.path, parse_qs(url.query)
+        if self.command in ("GET", "HEAD") and (path in ("/", "/index.html") or PAGE_PATHS.match(path)):
+            return self.page()
+        if self.command == "GET" and path == "/favicon.svg":
+            return self.asset("favicon.svg", "image/svg+xml")
+        if self.command == "GET" and path.startswith("/vendor/"):
+            name = path.removeprefix("/vendor/")
+            if name not in VENDOR:
+                return self.error(404, "not found")
+            ctype = "font/woff2" if name.endswith(".woff2") else "text/css" if name.endswith(".css") else "text/javascript"
+            return self.asset(os.path.join("vendor", name), ctype, "max-age=2592000, immutable")
+        for d in ("guides", "module-icons"):
+            if self.command == "GET" and path.startswith(f"/{d}/"):
+                name = path.removeprefix(f"/{d}/")
+                if not re.fullmatch(r"[a-z0-9-]+\.png", name):
+                    return self.error(404, "not found")
+                return self.asset(os.path.join(d, name), "image/png")
+        if not path.startswith("/api/"):
+            return self.error(404, "not found")
+        if not self.browser_allowed():
+            return self.error(403, "Use the dashboard from its own address")
+        client = self.client_address[0]
+        if path == "/api/login" and self.command == "POST":
+            given = str(self.body_json().get("password", ""))
+            ok, wait = app.auth.check(client, given)
+            if not ok:
+                if wait:
+                    return self.json({"error": f"Too many password attempts. Try again in {wait} seconds.", "retryAfter": wait},
+                                     429, {"Retry-After": str(wait)})
+                return self.error(401, "Incorrect password")
+            token = app.auth.new_session()
+            secure = "; Secure" if (self.headers.get("Origin") or "").startswith("https://") else ""
+            return self.json({"ok": True, "role": "admin"},
+                             headers={"Set-Cookie": f"{COOKIE}={token}; Max-Age={SESSION_S}; Path=/; HttpOnly; SameSite=Strict{secure}"})
+        if not app.auth.valid(self.cookie()):
+            b = self.bearer()
+            ok, wait = app.auth.check(client, b) if b else (False, 0)
+            if not ok:
+                return self.error(429 if wait else 401, "Too many password attempts" if wait else "log in first")
+        seg = path.removeprefix("/api/").split("/")
+        return self.api(seg, query)
+
+    def page(self):
+        app = self.app
+        headers = {**SECURITY_HEADERS, "ETag": app.etag, "Cache-Control": "no-cache", "Vary": "Accept-Encoding"}
+        if self.headers.get("If-None-Match") == app.etag:
+            return self.send(304, b"", "text/html; charset=utf-8", headers)
+        if "gzip" in (self.headers.get("Accept-Encoding") or ""):
+            return self.send(200, app.page_gz, "text/html; charset=utf-8", {**headers, "Content-Encoding": "gzip"})
+        return self.send(200, app.page, "text/html; charset=utf-8", headers)
+
+    def asset(self, rel: str, ctype: str, cache: str = "max-age=86400"):
+        try:
+            with open(self.app.layout.asset(rel), "rb") as f:
+                data = f.read()
+        except OSError:
+            return self.error(404, "not found")
+        return self.send(200, data, ctype, {"Cache-Control": cache})
+
+    # ---- the API ----------------------------------------------------------------------------------
+
+    def api(self, seg: list[str], query: dict):
+        app, m, method = self.app, self.app.modules, self.command
+        if method == "POST" and seg == ["logout"]:
+            app.auth.logout(self.cookie())
+            return self.json({"ok": True}, headers={"Set-Cookie": f"{COOKIE}=; Max-Age=0; Path=/; HttpOnly; SameSite=Strict"})
+        if method == "GET" and seg == ["session"]:
+            return self.json({"role": "admin"})
+        if method == "GET" and seg == ["status"]:
+            return self.json(app.status())
+        if method == "GET" and seg == ["overview"]:
+            return self.json({"status": app.status(), "modules": m.modules_json(), "deploys": [], "services": m.services_json()})
+        if method == "GET" and seg == ["modules"]:
+            return self.json(m.modules_json())
+        if method == "GET" and seg == ["services"]:
+            return self.json(m.services_json())
+        if method == "GET" and seg == ["deploys"]:
+            return self.json([])
+        if method == "GET" and seg == ["job"]:
+            return self.json(app.jobs.json())
+        if method == "GET" and seg == ["settings"]:
+            return self.json(app.settings())
+        if seg and seg[0] == "root":
+            try:
+                body = self.body_json() if method == "POST" else {}
+            except ValueError as e:
+                return self.error(400, str(e))
+            status, out = app.root.handle(method, seg[1:], body)
+            return self.json(out, status)
+        if seg[:2] == ["ui", "prefs"]:
+            return self.prefs(method)
+        if method == "GET" and len(seg) == 3 and seg[0] == "services" and seg[2] == "logs":
+            return self.logs(seg[1])
+        if method == "POST" and len(seg) == 3 and seg[0] == "services" and seg[2] == "restart":
+            try:
+                name = units.unit_name(seg[1])
+            except ValueError:
+                return self.error(400, "bad service name")
+            subprocess.run(["systemctl", "restart", "--no-block", name], capture_output=True)
+            return self.ok()
+        if method == "POST" and seg == ["server", "restart"]:
+            threading.Thread(target=m.reconcile, daemon=True).start()
+            return self.ok()
+        if method == "POST" and len(seg) == 3 and seg[0] == "modules":
+            return self.module_action(seg[1], seg[2])
+        if method == "GET" and seg == ["update"]:
+            return self.json({"current": VERSION, "latest": None, "available": False, "platform": "linux",
+                              "note": "Update Homedroid for Linux with pacman"})
+        return self.error(404, "Not available on the Linux version of Homedroid yet")
+
+    def module_action(self, app_id: str, action: str):
+        m, jobs = self.app.modules, self.app.jobs
+        try:
+            body = self.body_json()
+        except ValueError as e:
+            return self.error(400, str(e))
+        if any(c["id"] == app_id for c in CORE):
+            if action not in ("enable", "disable"):
+                return self.error(400, "built-in modules can only be enabled or disabled")
+            err = m.set_core(app_id, action == "enable")
+            return self.error(409, err) if err else self.ok()
+        app = m.app(app_id)
+        if app is None:
+            return self.error(404, f"no module {app_id}")
+        if jobs.running and action in ("install", "update", "remove", "clear"):
+            return self.error(409, "another install is running")
+        if action == "install":
+            started = jobs.start(f"Installing {app.name}", lambda: m.install(app))
+        elif action == "update":
+            if not m.is_installed(app):
+                return self.error(409, f"{app.name} isn't installed")
+            started = jobs.start(f"Updating {app.name}", lambda: m.update(app))
+        elif action == "remove":
+            if not m.is_installed(app):
+                return self.error(409, f"{app.name} isn't installed")
+            delete = bool(body.get("deleteData") or body.get("deleteLibrary"))
+            started = jobs.start(f"Removing {app.name}", lambda: m.remove(app, delete))
+        elif action == "clear":
+            if not m.is_installed(app):
+                return self.error(409, f"{app.name} isn't installed")
+
+            def clear():
+                names = [s.name for s in m.specs(app)]
+                subprocess.run(["systemctl", "stop", *names], capture_output=True)
+                m.clear(app)
+                m.reconcile()
+                return None
+            started = jobs.start(f"Clearing {app.name}", clear)
+        elif action in ("enable", "disable"):
+            m.set_disabled(app.id, action == "disable")
+            threading.Thread(target=m.reconcile, daemon=True).start()
+            return self.ok()
+        else:
+            return self.error(400, f"Not available on the Linux version yet: {action}")
+        return self.ok() if started else self.error(409, "another install is running")
+
+    def logs(self, service: str):
+        try:
+            name = units.unit_name(service)
+        except ValueError:
+            return self.error(400, "bad service name")
+        p = subprocess.run(["journalctl", "-u", name, "-n", "300", "--no-pager", "-o", "short-iso"],
+                           capture_output=True, text=True, errors="replace")
+        return self.send(200, p.stdout.encode(), "text/plain; charset=utf-8", {"Cache-Control": "no-store"})
+
+    def prefs(self, method: str):
+        f = os.path.join(self.app.layout.state, "ui-prefs.json")
+        if method == "GET":
+            try:
+                with open(f, encoding="utf-8") as fh:
+                    return self.json(json.load(fh))
+            except (OSError, ValueError):
+                return self.json({})
+        if method == "PUT":
+            if len(self.body) > 256 * 1024:
+                return self.error(413, "Layout is too large")
+            try:
+                o = json.loads(self.body or b"{}")
+                if not isinstance(o, dict):
+                    raise ValueError
+            except ValueError:
+                return self.error(400, "Expected a JSON object")
+            o["updated"] = int(time.time() * 1000)
+            tmp = f + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as fh:
+                json.dump(o, fh)
+            os.replace(tmp, f)
+            return self.json(o)
+        if method == "DELETE":
+            if os.path.exists(f):
+                os.remove(f)
+            return self.ok()
+        return self.error(404, "No such endpoint")
+
+
+def serve(app: App, host: str, port: int) -> ThreadingHTTPServer:
+    Handler.app = app
+    httpd = ThreadingHTTPServer((host, port), Handler)
+    httpd.daemon_threads = True
+    return httpd
