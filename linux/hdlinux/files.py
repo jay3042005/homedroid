@@ -10,8 +10,12 @@ import os
 import re
 import shutil
 import stat
+import threading
+import urllib.parse
 import zipfile
 from urllib.parse import quote
+
+from . import apparchive
 
 RANGE = re.compile(r"bytes=(\d*)-(\d*)")
 _ROOT_ID = re.compile(r"[a-z0-9]{1,40}")
@@ -112,10 +116,32 @@ def disposition(name: str, inline: bool) -> str:
     return ("inline" if inline else "attachment") + "; filename*=UTF-8''" + quote(name, safe="")
 
 
+class Transfers:
+    """Copies from other phones into this one, running and recent, for the dashboard (Transfers in the app)."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.items: list[dict] = []
+        self.next = 1
+
+    def start(self, name: str, src: str, move: bool) -> dict:
+        with self.lock:
+            t = {"id": self.next, "name": name, "from": src, "move": move, "total": 0, "done": 0, "state": "running", "error": None}
+            self.next += 1
+            self.items = (self.items + [t])[-20:]
+            return t
+
+    def json(self) -> list[dict]:
+        with self.lock:
+            return [dict(t) for t in self.items]
+
+
 class FileBrowser:
-    def __init__(self, modules, home: str = "/home"):
+    def __init__(self, modules, home: str = "/home", cluster=lambda: None):
         self.m = modules
         self.home = home
+        self.cluster = cluster
+        self.transfers = Transfers()
 
     def roots(self) -> list[Root]:
         return roots(self.m, self.home)
@@ -124,13 +150,15 @@ class FileBrowser:
         if not seg:
             return h.json([{"id": r.id, "label": r.label, "free": disk(r.path)[0], "total": disk(r.path)[1]} for r in self.roots()])
         if seg == ["transfers"] and method == "GET":
-            return h.json([])
+            return h.json(self.transfers.json())
         root = next((r for r in self.roots() if r.id == seg[0]), None)
         if root is None:
             return h.error(404, "no such location")
         sub = seg[1] if len(seg) > 1 else None
-        if sub in ("pack", "fetch"):
-            return h.error(404, "Copying between phones needs the cluster, which the Linux version doesn't have yet")
+        if (method, sub) == ("GET", "pack"):
+            return self.pack(h, root, query)
+        if (method, sub) == ("POST", "fetch"):
+            return self.fetch(h, root, query)
         rel = (query.get("path") or [""])[0]
         on_link = (method, sub) in (("POST", "move"), ("DELETE", None))
         f = resolve(root, rel, follow=not on_link)
@@ -292,3 +320,86 @@ class FileBrowser:
         os.replace(part, f)
         match_owner(f)
         return h.json({"ok": True}, 201)
+
+    # ---- between phones in a cluster (FileBrowser.pack and fetch in the app) -------------------------
+
+    def pack(self, h, root: Root, query: dict):
+        """A file or folder as an app archive, for the phone copying it (?size=1 measures it)."""
+        if not getattr(h, "peer", None):
+            return h.error(403, "Only other phones in the cluster can do this")
+        f = resolve(root, (query.get("path") or [""])[0], follow=False)
+        if f is None:
+            return h.error(403, f"outside {root.label}")
+        if f == os.path.realpath(root.path) or not os.path.lexists(f):
+            return h.error(404, "nothing to copy")
+        parts = [apparchive.Root("f", f)]
+        if query.get("size") == ["1"]:
+            return h.json({"bytes": apparchive.size(parts), "dir": os.path.isdir(f) and not os.path.islink(f)})
+        h.send_response(200)
+        h.send_header("Content-Type", "application/octet-stream")
+        h.send_header("Connection", "close")
+        h.end_headers()
+        h.close_connection = True
+        apparchive.write(parts, h.wfile)
+        h.wfile.flush()
+
+    def fetch(self, h, root: Root, query: dict):
+        """Copies (with "move", moves) a file or folder from another phone into [root] at ?path=, in the background."""
+        cl = self.cluster()
+        if cl is None:
+            return h.error(409, "The cluster isn't running")
+        try:
+            body = h.body_json()
+        except ValueError as e:
+            return h.error(400, str(e))
+        src = cl.state.peer(str(body.get("from") or ""))
+        if not src:
+            return h.error(404, "That phone isn't in the cluster")
+        src_root = str(body.get("root") or "")
+        if not re.fullmatch(r"[a-z0-9]{1,40}", src_root):
+            return h.error(400, "invalid location")
+        src_path = str(body.get("path") or "").strip("/")
+        if not src_path:
+            return h.error(400, "pick something to copy")
+        dest = resolve(root, (query.get("path") or [""])[0], follow=False)
+        if dest is None:
+            return h.error(403, f"outside {root.label}")
+        if dest == os.path.realpath(root.path):
+            return h.error(400, "pick a name for the copy")
+        if os.path.lexists(dest):
+            return h.error(409, f"{os.path.basename(dest)} already exists here")
+        move = bool(body.get("move"))
+        t = self.transfers.start(os.path.basename(dest), src["name"], move)
+
+        def run():
+            tmp = os.path.join(os.path.dirname(dest), f".{os.path.basename(dest)}.transfer")
+            try:
+                q = "?path=" + urllib.parse.quote(src_path, safe="")
+                st, size = cl.peer_json(src, "GET", f"/api/files/{src_root}/pack{q}&size=1")
+                if st != 200:
+                    raise OSError(size.get("error") or f"{src['name']} answered {st}")
+                t["total"] = int(size.get("bytes") or 0)
+                os.makedirs(os.path.dirname(dest), exist_ok=True)
+                if t["total"] > shutil.disk_usage(os.path.dirname(dest)).free:
+                    raise OSError(f"not enough space here for {os.path.basename(dest)}")
+                res = cl.peer_stream(src, f"/api/files/{src_root}/pack{q}")
+                try:
+                    if res.status != 200:
+                        raise OSError(f"{src['name']} answered {res.status}")
+                    apparchive.read([apparchive.Root("f", tmp)], res.body, progress=lambda n: t.__setitem__("done", n))
+                finally:
+                    res.close()
+                if os.path.lexists(dest):
+                    raise OSError(f"could not save {os.path.basename(dest)}")
+                os.rename(tmp, dest)
+                if move:
+                    st, o = cl.peer_json(src, "DELETE", f"/api/files/{src_root}{q}")
+                    if st != 200:
+                        raise OSError(f"copied, but couldn't delete it on {src['name']}: {o.get('error', '')}")
+                t["state"] = "done"
+            except Exception as e:
+                if os.path.lexists(tmp):
+                    delete_tree(tmp)
+                t["error"], t["state"] = str(e) or type(e).__name__, "failed"
+        threading.Thread(target=run, name="file-transfer", daemon=True).start()
+        return h.json(dict(t))

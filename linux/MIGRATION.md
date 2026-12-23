@@ -25,7 +25,7 @@ API calls and the Kotlin sources, plus the measured notes in the handoff from th
 | First-run login for Audiobookshelf (`setup-login`) | AppAuth | port | done |
 | "Finish setup" notice (`dismiss-setup-notice`) | SetupNoticeCore | port | done |
 | Minecraft server settings, versions, plugins | MinecraftCore, MinecraftPaper | port | done |
-| Move a module to another phone (`export`, move) | Cluster | port with Cluster | later |
+| Move a module to another phone (`export`, move) | Cluster | port with Cluster | done (the app's HDMOVE1 archive, so modules move between Android and Linux phones too; between two Linux phones file owners come along; removing a module now keeps its library unless you type "delete", as on Android) |
 
 ## Built-in modules
 
@@ -60,9 +60,9 @@ API calls and the Kotlin sources, plus the measured notes in the handoff from th
 | Dynamic DNS | Ddns | port | done |
 | Firewall (who may open the dashboard) | Firewall | port | done (web rules: Caddy, port 80 and port forwarding) |
 | Domains, request logs | Domains + Caddy | port with Web hosting | done (needs Caddy 2.7 or newer, as Arch ships) |
-| Deployments, pipelines, hooks | Deploys, DeployApi | port | done (Git or uploaded archive, built and run in Alpine; deploy token and GitHub webhook hooks; load balancing and roll-out to other phones wait for the cluster; static sites are served by busybox httpd in Alpine instead of Caddy) |
+| Deployments, pipelines, hooks | Deploys, DeployApi | port | done (Git or uploaded archive, built and run in Alpine; deploy token and GitHub webhook hooks; moving a deployment to another phone works; load balancing and roll-out to other phones are later; static sites are served by busybox httpd in Alpine instead of Caddy) |
 | Mail (Stalwart setup) | Mail | port | done (setup wizard, DNS records, checks, accounts, certificate; same ports as on Android) |
-| Cluster | Cluster | port | later |
+| Cluster | Cluster | port | done (the app's protocol: mutual TLS on 8801, the same 10-digit pairing code, so Linux and Android phones can join one cluster; manage another phone from this dashboard; copy and move files between phones; pairing requests only from the home network or the tailnet; no automatic discovery yet, pair by address; needs python-pyopenssl) |
 | MCP | Mcp | port | done (Streamable HTTP and SSE, token, audit log; the dashboard agent needs the AI page) |
 | Desktop & MacroPads | DesktopLink, MacroPads | port | done (deck in the dashboard, paired computers, HTTP buttons, images and fonts; the phone-screen deck and the phone camera as a webcam are Android-only) |
 | Direct Share (`/share/`) | DirectShare | port | done |

@@ -73,6 +73,9 @@ def main() -> int:
     app.deploys.auto_deploy_loop()
     app.ai.start()
     app.routines.start()
+    if app.cluster:
+        from hdlinux.server import ClusterHandler
+        app.cluster.start(ClusterHandler)
     app.battery_guard.start()
     ports.web_client_ok = lambda addr: app.firewall.allows("web", addr)
 

@@ -20,6 +20,7 @@ optdepends=(
   'cloudflared: Cloudflare Tunnel'
   'openssl: the Mail page reads the mail certificate with it'
   'espeak-ng: AI routines read briefs aloud'
+  'python-pyopenssl: the cluster (several phones as one, moving modules between them)'
 )
 backup=('etc/homedroid.conf')
 source=("homedroid::git+https://github.com/jay3042005/homedroid.git#branch=arch-linux-c65")

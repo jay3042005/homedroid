@@ -9,6 +9,7 @@ import time
 PHASE_DOWNLOAD = "download"
 PHASE_PACKAGES_DOWNLOAD = "packages-download"
 PHASE_PACKAGES_INSTALL = "packages-install"
+PHASE_COPY = "copy"
 UNIT_BYTES = "bytes"
 UNIT_RATIO = "ratio"
 MARKER = "@@homedroid-progress"

@@ -16,6 +16,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit, parse_qs
+from .moves import Moves, library_confirmed, LIBRARY_FIELD, LIBRARY_REFUSED
 
 from . import VERSION, alpine, appauth, device, diagnostics, units
 from .features import Root
@@ -123,7 +124,7 @@ class App:
         self.jobs = jobs
         self.auth = Auth(layout.password_file)
         self.metrics = device.Metrics()
-        self.files = FileBrowser(modules)
+        self.files = FileBrowser(modules, cluster=lambda: self.cluster)
         self.wol = WakeOnLan(os.path.join(layout.state, "wol.json"))
         self.backups = Backups(modules, os.path.join(layout.state, "backups.json"))
         self.firewall = Firewall(os.path.join(layout.state, "firewall.json"))
@@ -176,6 +177,13 @@ class App:
             node = secrets.token_hex(8)
             config.set("nodeId", node)
         self.node_id = node
+        self.moves = Moves(self)
+        self.cluster = None
+        try:
+            from .cluster import Cluster
+            self.cluster = Cluster(self, os.path.join(layout.state, "cluster"))
+        except ImportError:
+            pass  # python-pyopenssl (and python-cryptography) not installed: no cluster
         with open(layout.asset("dashboard.html"), "rb") as f:
             self.page = f.read()
         self.page_gz = gzip.compress(self.page)
@@ -394,9 +402,11 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             n = -1
         # A file upload streams its body to disk itself (files.py); everything else is read here.
-        streamed = (self.command == "PUT" and path.startswith("/api/files/")) or (
+        streamed = (self.command == "PUT" and (path.startswith("/api/files/")
+                                               or re.fullmatch(r"/api/nodes/[^/]+/files/.*", path) is not None)) or (
             self.command == "POST" and (re.fullmatch(r"/api/deploys/[^/]+/upload", path) is not None
                                         or path == "/api/modules/minecraft/plugin/upload"
+                                        or re.fullmatch(r"/api/nodes/[^/]+/(deploys/[^/]+/upload|modules/minecraft/plugin/upload)", path) is not None
                                         or re.fullmatch(r"/hooks/deploy/[^/]+/artifact", path) is not None))
         if not streamed and (n < 0 or n > MAX_BODY):
             self.close_connection = True
@@ -441,6 +451,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.asset(os.path.join(d, name), "image/png")
         if not path.startswith("/api/"):
             return self.error(404, "not found")
+        if getattr(self, "peer", None):  # another phone in the cluster, checked by its certificate
+            return self.api(path.removeprefix("/api/").split("/"), query)
         if not self.browser_allowed():
             return self.error(403, "Use the dashboard from its own address")
         client = self.client_address[0]
@@ -537,6 +549,21 @@ class Handler(BaseHTTPRequestHandler):
             if res is not None:
                 self.json(res[1], res[0])
             return
+        if seg[0] == "nodes" and len(seg) >= 3:
+            if not app.cluster:
+                return self.error(404, "The cluster needs python-pyopenssl: sudo pacman -S python-pyopenssl")
+            return app.cluster.proxy(self, seg[1], seg[2:], urlsplit(self.path).query, self.body)
+        if seg[0] == "cluster":
+            if not app.cluster:
+                return self.error(409, "The cluster needs python-pyopenssl: sudo pacman -S python-pyopenssl, then restart homedroid")
+            try:
+                body = self.body_json() if method == "POST" else {}
+            except ValueError as e:
+                return self.error(400, str(e))
+            status, out = app.cluster.route(method, [x for x in seg[1:] if x], body)
+            return self.json(out, status)
+        if getattr(self, "peer", None) and seg[:2] == ["mcp", "token"]:
+            return self.error(403, "Only this phone's dashboard can see its MCP token")
         if seg[0] == "macropads":
             return app.macropads.handle(self, method, [x for x in seg[1:] if x], self.body, query)
         if seg[0] == "desktop":
@@ -578,7 +605,10 @@ class Handler(BaseHTTPRequestHandler):
                 body = self.body_json() if method == "POST" else {}
             except ValueError as e:
                 return self.error(400, str(e))
-            status, out = app.deploys.handle(method, rest, body, query)
+            if method == "POST" and len(rest) == 2 and rest[1] == "move":
+                status, out = app.moves.start("deploys", rest[0], body)
+            else:
+                status, out = app.deploys.handle(method, rest, body, query, peer=bool(getattr(self, "peer", None)))
             return self.json(out, status)
         if method == "GET" and seg == ["job"]:
             return self.json(app.jobs.json())
@@ -699,6 +729,18 @@ class Handler(BaseHTTPRequestHandler):
             return self.minecraft(method, seg[2:], query)
         if method == "GET" and len(seg) == 3 and seg[0] == "modules" and seg[2] in ("connection", "notice"):
             return self.module_login(seg[1], seg[2])
+        if method == "GET" and len(seg) == 3 and seg[0] == "modules" and seg[2] == "export":
+            if not getattr(self, "peer", None):
+                return self.error(403, "Only other phones in the cluster can copy a module's data")
+            a = app.modules.app(seg[1])
+            return app.moves.export(self, a, query) if a else self.error(404, f"no module {seg[1]}")
+        if method == "POST" and len(seg) == 3 and seg[0] == "modules" and seg[2] == "move":
+            try:
+                body = self.body_json()
+            except ValueError as e:
+                return self.error(400, str(e))
+            status, out = app.moves.start("modules", seg[1], body)
+            return self.json(out, status)
         if method == "POST" and len(seg) == 3 and seg[0] == "modules":
             return self.module_action(seg[1], seg[2])
         if method == "GET" and seg == ["update"]:
@@ -872,9 +914,10 @@ class Handler(BaseHTTPRequestHandler):
         key = self.headers.get("Sec-WebSocket-Key")
         if (self.headers.get("Upgrade") or "").lower() != "websocket" or key is None:
             return self.error(400, "expected a WebSocket")
-        # Cookies ride along on cross-site WebSockets too, so insist on the page's own origin.
+        # Cookies ride along on cross-site WebSockets too, so insist on the page's own origin (another phone in the cluster
+        # proved itself with its certificate instead).
         origin = urlsplit(self.headers.get("Origin") or "")
-        if origin.scheme not in ("http", "https") or origin.netloc.lower() != (self.headers.get("Host") or "").lower():
+        if not getattr(self, "peer", None) and (origin.scheme not in ("http", "https") or origin.netloc.lower() != (self.headers.get("Host") or "").lower()):
             return self.error(403, "wrong origin")
         if self.headers.get("Sec-WebSocket-Version") != "13" or not valid_key(key):
             return self.error(400, "invalid WebSocket handshake")
@@ -943,16 +986,29 @@ class Handler(BaseHTTPRequestHandler):
         elif action == "remove":
             if not m.is_installed(app):
                 return self.error(409, f"{app.name} isn't installed")
-            delete = bool(body.get("deleteData") or body.get("deleteLibrary"))
-            started = jobs.start(f"Removing {app.name}", lambda: m.remove(app, delete))
+            library = bool(body.get("deleteLibrary"))
+            if library and not library_confirmed(body.get(LIBRARY_FIELD)):
+                return self.error(400, LIBRARY_REFUSED)
+            delete = bool(body.get("deleteData")) or library
+
+            def remove():
+                err = m.remove(app, False)
+                if not err and delete:
+                    self.app.moves.wipe(app, library, jobs.line)
+                return err
+            started = jobs.start(f"Removing {app.name}", remove)
         elif action == "clear":
             if not m.is_installed(app):
                 return self.error(409, f"{app.name} isn't installed")
 
+            library = bool(body.get("deleteLibrary"))
+            if library and not library_confirmed(body.get(LIBRARY_FIELD)):
+                return self.error(400, LIBRARY_REFUSED)
+
             def clear():
                 names = [s.name for s in m.specs(app)]
                 subprocess.run(["systemctl", "stop", *names], capture_output=True)
-                m.clear(app)
+                self.app.moves.wipe(app, library, jobs.line)
                 m.reconcile()
                 return None
             started = jobs.start(f"Clearing {app.name}", clear)
@@ -1038,9 +1094,34 @@ class Handler(BaseHTTPRequestHandler):
         return self.error(404, "No such endpoint")
 
 
+class ClusterHandler(Handler):
+    """Requests on the cluster port: the phone that sent them is known by its certificate, not a session."""
+    peer = None
+
+    def _route(self):
+        app = self.app
+        url = urlsplit(self.path)
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            n = -1
+        streamed = (self.command == "PUT" and url.path.startswith("/api/files/")) or (
+            self.command == "POST" and (re.fullmatch(r"/api/deploys/[^/]+/upload", url.path) is not None
+                                        or url.path == "/api/modules/minecraft/plugin/upload"))
+        if not streamed and (n < 0 or n > MAX_BODY):
+            self.close_connection = True
+            return self.error(413, "Request body is too large")
+        self.body = b"" if streamed else (self.rfile.read(n) if n else b"")
+        self.close_connection = True  # one request per connection, like the app
+        fp = getattr(self.request, "peer_fingerprint", None)
+        if app.cluster.handle(self, fp, url.path, self.body) != "api":
+            return
+        return self.api(url.path.removeprefix("/api/").split("/"), parse_qs(url.query))
+
+
 def serve(app: App, host: str, port: int) -> ThreadingHTTPServer:
-    Handler.app = app
     app.port = port
-    httpd = ThreadingHTTPServer((host, port), Handler)
+    # A handler class of its own per server, so two servers in one process (the tests) never share an app.
+    httpd = ThreadingHTTPServer((host, port), type("Handler", (Handler,), {"app": app}))
     httpd.daemon_threads = True
     return httpd

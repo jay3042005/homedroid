@@ -125,7 +125,7 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(s.req("POST", "/api/deploys", {"name": "b", "repo": "https://x/y", "port": 13000})[0], 400)
         self.assertEqual(s.req("POST", "/api/deploys", {"name": "c", "repo": "https://x/y", "port": 8800})[0], 400)
         st, _, body = s.req("POST", "/api/deploys", {"name": "d", "repo": "https://x/y", "port": 13001, "balanced": {"port": 9000}})
-        self.assertIn("cluster", json.loads(body)["error"])
+        self.assertIn("across phones", json.loads(body)["error"])
         # settings keep a masked env value
         st, _, body = s.req("POST", "/api/deploys/my-site/settings", {"env": {"SECRET": "***", "NEW": "1"}, "branch": "dev",
                                                                        "replicated": False, "balanced": None})

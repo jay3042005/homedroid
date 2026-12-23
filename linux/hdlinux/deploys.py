@@ -392,9 +392,9 @@ class Deploys:
         if not isinstance(env, dict) or not all(_ENV.fullmatch(k) for k in env):
             raise ValueError("environment variable names must be letters, digits and _")
         if o.get("balanced"):
-            raise ValueError("Load balancing needs the cluster, which the Linux version doesn't have yet")
+            raise ValueError("Load balancing across phones isn't available on the Linux version yet")
         if o.get("replicated"):
-            raise ValueError("Rolling out to other phones needs the cluster, which the Linux version doesn't have yet")
+            raise ValueError("Rolling a deployment out to other phones isn't available on the Linux version yet")
         return {"id": did, "name": name, "repo": repo if source == "git" else "", "branch": str(o.get("branch") or "").strip() or "main",
                 "port": port, "runtime": runtime, "build": str(o.get("build") or "").strip(), "start": str(o.get("start") or "").strip(),
                 "env": {k: str(v) for k, v in env.items()}, "autoDeploy": source == "git" and bool(o.get("autoDeploy")),
@@ -667,7 +667,20 @@ class Deploys:
             self.queue(did)
         return 200, {**self.public(d), "token": token, "webhookSecret": d["webhookSecret"]}
 
-    def handle(self, method: str, seg: list[str], body: dict, query: dict) -> tuple[int, object]:
+    def import_config(self, did: str, o: dict) -> tuple[int, dict]:
+        """Re-creates deployment [did] from another phone's stored config (with its token hash and webhook secret)."""
+        name = str(o.get("name") or did).strip()
+        with self.lock:
+            if self.get(did):
+                return 409, {"error": f"a deployment called {did} already exists"}
+            try:
+                d = self.validate({**o, "replicated": False, "balanced": None}, did, name, True)
+            except ValueError as e:
+                return 400, {"error": str(e)}
+            self.save(self.all() + [d])
+        return 200, d
+
+    def handle(self, method: str, seg: list[str], body: dict, query: dict, peer: bool = False) -> tuple[int, object]:
         if method == "GET" and not seg:
             return 200, self.list_json()
         if method == "POST" and not seg:
@@ -735,8 +748,9 @@ class Deploys:
         if method == "GET" and action == "runs" and len(rest) == 1:
             r = self.runs(did).get(rest[0])
             return (200, r) if r else (404, {"error": "No such run"})
-        if method == "GET" and action == "config":
-            return 403, {"error": "Only other phones in the cluster can read this"}
+        if method == "GET" and action == "config" and not rest:
+            # The full config holds secrets (env, a token in the repo URL): only for a phone taking it over.
+            return (200, d) if peer else (403, {"error": "Only other phones in the cluster can read this"})
         return 404, {"error": "no such endpoint"}
 
     def _change(self, did: str, fields: dict) -> None:

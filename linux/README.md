@@ -87,6 +87,10 @@ unticked); switching the card off closes the ports.
   pipelines, a deploy token (`/hooks/deploy/<name>`) and GitHub webhooks (`/hooks/github/<name>`).
 - Mail (Stalwart setup), the MCP server for AI assistants, and AI: cloud services, the OpenAI-compatible API on
   port 8090 (home and tailnet clients only) and models on the phone through llama.cpp, built once inside Alpine.
+- Minecraft (Paper versions and plugins), the desktop link and macro pads.
+- Cluster: pair this phone with other Homedroid phones, Android or Linux, by address (port 8801, mutual TLS, the same
+  pairing code on both screens). Manage another phone from this dashboard, copy files between phones, and move a
+  module with its data (or a deployment) to another phone. Needs `sudo pacman -S python-pyopenssl`.
 
 The rest of the app is listed with its plan in [MIGRATION.md](MIGRATION.md); menus not ported yet are hidden.
 
