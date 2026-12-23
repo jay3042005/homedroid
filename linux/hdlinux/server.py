@@ -21,6 +21,7 @@ from . import VERSION, alpine, appauth, device, diagnostics, units
 from .features import Root
 from .backups import Backups
 from .batteryguard import BatteryGuard
+from .databases import Databases
 from .ddns import Ddns
 from .files import FileBrowser
 from .network import NetworkTools
@@ -118,6 +119,7 @@ class App:
         self.ddns = Ddns(os.path.join(layout.state, "ddns.json"), jobs.line)
         self.battery_guard = BatteryGuard(config, device.battery, jobs.line)
         modules.core_hooks["battery"] = self.battery_guard.set_enabled
+        self.databases = Databases(layout, modules, lambda: self.files)
         self.network = NetworkTools(config, modules.alpine, jobs, self.metrics)
         modules.extra_core.append(self.network.module)
         modules.core_switches["network"] = self.network.enable
@@ -496,6 +498,15 @@ class Handler(BaseHTTPRequestHandler):
             return self.json(out, status)
         if method == "GET" and seg == ["terminal"]:
             return self.terminal(query)
+        if seg[0] in ("db", "docs"):
+            try:
+                body = self.body_json() if method in ("POST", "PUT") else {}
+            except ValueError as e:
+                return self.error(400, str(e))
+            rest = [x for x in seg[1:] if x]
+            status, out = (app.databases.handle(method, rest, body, query) if seg[0] == "db"
+                           else app.databases.handle_docs(method, rest, body, query))
+            return self.json(out, status)
         if seg[0] == "network":
             try:
                 body = self.body_json() if method == "POST" else {}
