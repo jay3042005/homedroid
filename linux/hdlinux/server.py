@@ -23,6 +23,7 @@ from .backups import Backups
 from .batteryguard import BatteryGuard
 from .databases import Databases
 from .ddns import Ddns
+from .ai import Ai
 from .mail import Mail
 from .mcp import Mcp
 from .deploys import Deploys, github_signature_valid, push_branch, token_matches
@@ -133,6 +134,10 @@ class App:
         modules.core_switches["network"] = lambda on, body: self.network.enable(on)
         self.deploys = Deploys(layout, modules, jobs, config)
         self.mail = Mail(modules, jobs)
+        self.ai = Ai(layout, modules, jobs, config)
+        modules.extra_specs.append(self.ai.specs)
+        modules.extra_core.append(self.ai.module)
+        modules.core_switches["ai"] = self.ai.switch
         self.port = 8800
         self.mcp = Mcp(self, VERSION)
         modules.extra_specs.append(self.deploys.specs)
@@ -506,6 +511,15 @@ class Handler(BaseHTTPRequestHandler):
             return self.json({"ok": True, "ids": eligible})
         if method == "GET" and seg == ["services"]:
             return self.json(m.services_json())
+        if seg[0] == "ai" and (len(seg) < 2 or seg[1] not in ("routines", "briefs", "speak")):
+            try:
+                body = self.body_json() if method == "POST" else {}
+            except ValueError as e:
+                return self.error(400, str(e))
+            res = app.ai.handle(self, method, [x for x in seg[1:] if x], body)
+            if res is not None:
+                self.json(res[1], res[0])
+            return
         if seg[0] == "mcp":
             try:
                 body = self.body_json() if method == "POST" else {}

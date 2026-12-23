@@ -71,6 +71,7 @@ def main() -> int:
     app.forwards.start()
     app.ddns.start()
     app.deploys.auto_deploy_loop()
+    app.ai.start()
     app.battery_guard.start()
     ports.web_client_ok = lambda addr: app.firewall.allows("web", addr)
 

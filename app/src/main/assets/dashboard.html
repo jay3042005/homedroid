@@ -6545,7 +6545,7 @@ async function renderAi() {
       ? 'Models on this phone need Android 10 or newer. Connect a cloud service below; everything else works.'
       : "Models can't run on this phone's CPU in this build. Connect a cloud service below; everything else works."}</span></div>`
     : !s.runtimeInstalled
-      ? `<div class="notice info wrap">${icon('download')}<span>Install llama.cpp to run models on this phone, on its GPU where it can (a ${bytes(s.runtimeBytes)} download).</span><button class="btn primary sm" data-act="aiRuntime">Install</button>${fromFile}</div>`
+      ? `<div class="notice info wrap">${icon('download')}<span>${document.documentElement.dataset.platform === 'linux' ? esc(linuxText().aiBuild) : `Install llama.cpp to run models on this phone, on its GPU where it can (a ${bytes(s.runtimeBytes)} download).`}</span><button class="btn primary sm" data-act="aiRuntime">Install</button>${fromFile}</div>`
       : `${s.runtimeOutdated ? `<div class="notice info wrap" style="margin-bottom:10px">${icon('sparkle')}<span>This Homedroid version comes with a newer llama.cpp.</span><button class="btn primary sm" data-act="aiRuntime">Update</button>${fromFile}</div>` : ''}
         <div class="row" style="flex-wrap:wrap"><span class="badge ${st[0]}">${esc(st[1])}</span><span class="hint grow">${s.localModel ? esc(s.localModel) : ''} · runs on ${esc(where)} · ${s.effectiveThreads} threads · ${Math.round(s.ramTotalMb / 1024)} GB RAM</span>
         <button class="btn ghost sm" data-act="aiBenchmark" ${s.localModel ? '' : 'disabled'}>${icon('pulse')}Benchmark</button>
@@ -12543,7 +12543,7 @@ const viewerBlocks = act => document.documentElement.dataset.role === 'viewer' &
 // The same page is served by homedroidd on a phone that boots Linux (linux/ in the repository). Its status and
 // login answers carry platform "linux"; menus it doesn't serve yet are hidden instead of failing. Keep LINUX_TABS
 // in step with linux/MIGRATION.md.
-const LINUX_TABS = ['overview', 'modules', 'deploys', 'mail', 'mcp', 'files', 'ssh', 'port-forwarding', 'firewall', 'domains', 'request-logs', 'ddns', 'network', 'databases', 'documents', 'wol', 'battery', 'backups', 'root', 'settings'];
+const LINUX_TABS = ['overview', 'modules', 'ai', 'deploys', 'mail', 'mcp', 'files', 'ssh', 'port-forwarding', 'firewall', 'domains', 'request-logs', 'ddns', 'network', 'databases', 'documents', 'wol', 'battery', 'backups', 'root', 'settings'];
 function setPlatform(platform) {
   const linux = platform === 'linux';
   if (!platform && document.documentElement.dataset.platform) return;
@@ -12555,7 +12555,8 @@ function setPlatform(platform) {
 html[data-platform="linux"] .ng:not(:has(${keep})), html[data-platform="linux"] [data-nodewrap],
 html[data-platform="linux"] select[name="control"] option[value="root"],
 html[data-platform="linux"] label.check:has(input[name="replicated"]), html[data-platform="linux"] label.check:has(input[name="balOn"]),
-html[data-platform="linux"] #depBal { display: none !important; }` : '';
+html[data-platform="linux"] #depBal, html[data-platform="linux"] [data-act="aiRuntimeFile"],
+html[data-platform="linux"] select[name="device"] option[value="gpu"] { display: none !important; }` : '';
   const idle = $('#termBox .term-idle');
   if (linux && idle) idle.textContent = linuxText().termIdle;
   const fwFirst = $('[data-view="firewall"] ol li');
@@ -12565,11 +12566,13 @@ const linuxCopy = {
   en: {storage: 'Folder', storageTitle: '%1 folder', storageText: 'Where %1 keeps its %2 on the phone. Existing files are not moved. Leave it empty to keep it inside Homedroid.',
     storageField: 'Folder on the phone', storageSave: 'Save', storageSaved: '%1 now uses %2. Existing files were not moved.', storageInside: 'inside Homedroid',
     termIdle: 'Connect to open a shell as the phone\u2019s own user, or pick Alpine above for the module system.',
-    fwPanel: 'On Linux every address follows these rules, the phone\u2019s own 127.0.0.1 too. Web site rules apply to web hosting, port 80 and port forwarding.'},
+    fwPanel: 'On Linux every address follows these rules, the phone\u2019s own 127.0.0.1 too. Web site rules apply to web hosting, port 80 and port forwarding.',
+    aiBuild: 'Install llama.cpp to run models on this phone. It is built here for this CPU, which takes a while; the phone stays usable meanwhile.'},
   'pt-BR': {storage: 'Pasta', storageTitle: 'Pasta: %1', storageText: 'Onde o %1 guarda %2 no telefone. Os arquivos existentes não são movidos. Deixe vazio para manter dentro do Homedroid.',
     storageField: 'Pasta no telefone', storageSave: 'Salvar', storageSaved: '%1 agora usa %2. Os arquivos existentes não foram movidos.', storageInside: 'dentro do Homedroid',
     termIdle: 'Conecte para abrir um shell com o usuário do telefone, ou escolha Alpine acima para o sistema dos módulos.',
-    fwPanel: 'No Linux, todo endereço segue estas regras, inclusive o 127.0.0.1 do próprio telefone. As regras de sites valem para a hospedagem web, a porta 80 e o encaminhamento de portas.'},
+    fwPanel: 'No Linux, todo endereço segue estas regras, inclusive o 127.0.0.1 do próprio telefone. As regras de sites valem para a hospedagem web, a porta 80 e o encaminhamento de portas.',
+    aiBuild: 'Instale o llama.cpp para rodar modelos neste telefone. Ele é compilado aqui para este processador, o que leva um tempo; o telefone continua usável enquanto isso.'},
 };
 const linuxText = () => linuxCopy[moduleConnectionLocale()] || linuxCopy.en;
 const linuxFill = (t, ...v) => v.reduce((s, x, i) => s.replace(`%${i + 1}`, x), t);
