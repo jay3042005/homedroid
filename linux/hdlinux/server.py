@@ -26,6 +26,7 @@ from .ddns import Ddns
 from .ai import Ai
 from .routines import Routines
 from .mail import Mail
+from .macropads import DesktopLink, MacroPads
 from . import minecraft as mc
 from .mcp import Mcp
 from .deploys import Deploys, github_signature_valid, push_branch, token_matches
@@ -137,6 +138,8 @@ class App:
         self.deploys = Deploys(layout, modules, jobs, config)
         self.mail = Mail(modules, jobs)
         self.paper = mc.Paper()
+        self.desktop = DesktopLink(layout.state)
+        self.macropads = MacroPads(layout.state, self.desktop)
         self.ai = Ai(layout, modules, jobs, config)
         modules.extra_specs.append(self.ai.specs)
         modules.extra_core.append(self.ai.module)
@@ -406,6 +409,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.error(403, "This address is blocked by the dashboard firewall")
         if path.startswith("/hooks/"):
             return self.hook(path, query)
+        if path.startswith("/desktop/v1/"):
+            return app.desktop.handle(self, path, self.body)
         if path in ("/mcp", "/mcp/sse", "/mcp/messages"):
             return app.mcp.http(self, path, query)
         if path == "/api/direct-share" or path.startswith("/api/direct-share/"):
@@ -532,6 +537,16 @@ class Handler(BaseHTTPRequestHandler):
             if res is not None:
                 self.json(res[1], res[0])
             return
+        if seg[0] == "macropads":
+            return app.macropads.handle(self, method, [x for x in seg[1:] if x], self.body, query)
+        if seg[0] == "desktop":
+            if method == "POST" and seg[1:] == ["pair"]:
+                return self.json(app.desktop.pairing.issue())
+            if method == "GET" and seg[1:] == ["computers"]:
+                return self.json(app.desktop.list())
+            if method == "DELETE" and len(seg) == 3 and seg[1] == "computers":
+                return self.ok() if app.desktop.remove(seg[2]) else self.error(404, "Unknown computer")
+            return self.error(404, "No such desktop endpoint")
         if seg[0] == "mcp":
             try:
                 body = self.body_json() if method == "POST" else {}

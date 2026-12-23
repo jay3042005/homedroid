@@ -64,7 +64,7 @@ API calls and the Kotlin sources, plus the measured notes in the handoff from th
 | Mail (Stalwart setup) | Mail | port | done (setup wizard, DNS records, checks, accounts, certificate; same ports as on Android) |
 | Cluster | Cluster | port | later |
 | MCP | Mcp | port | done (Streamable HTTP and SSE, token, audit log; the dashboard agent needs the AI page) |
-| Desktop & MacroPads | DesktopLink, MacroPads | port | later |
+| Desktop & MacroPads | DesktopLink, MacroPads | port | done (deck in the dashboard, paired computers, HTTP buttons, images and fonts; the phone-screen deck and the phone camera as a webcam are Android-only) |
 | Direct Share (`/share/`) | DirectShare | port | done |
 | App update | Updater (APK) | Linux equivalent: `git pull` + `makepkg`; the page shows the version | done (version only) |
 | Wi-Fi repeater | Android Wi-Fi Direct | hide: Android only | hidden |
