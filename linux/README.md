@@ -91,6 +91,9 @@ unticked); switching the card off closes the ports.
 - Cluster: pair this phone with other Homedroid phones, Android or Linux, by address (port 8801, mutual TLS, the same
   pairing code on both screens). Manage another phone from this dashboard, copy files between phones, and move a
   module with its data (or a deployment) to another phone. Needs `sudo pacman -S python-pyopenssl`.
+- USB drives (Root page, Disks): mounted at `/media/homedroid/<uuid>`, for module libraries, Files and Backups.
+- Tailscale settings: login, device name, auth key, Headscale, exit node, subnet routes, tags, Serve and Funnel.
+  Saving changes only those settings (`tailscale set`); nothing you set by hand on the phone is reset.
 
 The rest of the app is listed with its plan in [MIGRATION.md](MIGRATION.md); menus not ported yet are hidden.
 

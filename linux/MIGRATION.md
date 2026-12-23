@@ -32,7 +32,7 @@ API calls and the Kotlin sources, plus the measured notes in the handoff from th
 | What | Android | Verdict | Status |
 |---|---|---|---|
 | SSH & SFTP | own Go sshd | Linux equivalent: OpenSSH (`sshd.service`), keys only | done (switch) |
-| Tailscale | bundled tailscaled | Linux equivalent: Arch's tailscale, `--netfilter-mode=off` on the C65 | done (switch); settings later |
+| Tailscale | bundled tailscaled | Linux equivalent: Arch's tailscale, `--netfilter-mode=off` on the C65 | done (switch, login, device name, auth key, login server, exit node, subnet routes, tags, Serve and Funnel for the dashboard and modules; settings change only what the dashboard sets, never with a reset; no local proxy, programs on the phone reach the tailnet directly) |
 | Web hosting | bundled Caddy on 8080 | Linux equivalent: Arch's caddy, config written by homedroidd | done (pacman -S caddy; sites in /srv/homedroid/www) |
 | Cloudflare Tunnel | bundled cloudflared | Linux equivalent: Arch's cloudflared | done (pacman -S cloudflared) |
 | AI (chat, OpenAI-compatible API, routines, briefs) | llama.cpp for Android, cloud providers | port (CPU llama.cpp, providers as is) | done (llama.cpp built on the phone, CPU only; briefs are read aloud with espeak-ng) |
@@ -60,7 +60,7 @@ API calls and the Kotlin sources, plus the measured notes in the handoff from th
 | Dynamic DNS | Ddns | port | done |
 | Firewall (who may open the dashboard) | Firewall | port | done (web rules: Caddy, port 80 and port forwarding) |
 | Domains, request logs | Domains + Caddy | port with Web hosting | done (needs Caddy 2.7 or newer, as Arch ships) |
-| Deployments, pipelines, hooks | Deploys, DeployApi | port | done (Git or uploaded archive, built and run in Alpine; deploy token and GitHub webhook hooks; moving a deployment to another phone works; load balancing and roll-out to other phones are later; static sites are served by busybox httpd in Alpine instead of Caddy) |
+| Deployments, pipelines, hooks | Deploys, DeployApi | port | done (Git or uploaded archive, built and run in Alpine; deploy token and GitHub webhook hooks; moving a deployment to another phone, rolling it out to every phone and load balancing across them (through web hosting's Caddy) work; static sites are served by busybox httpd in Alpine instead of Caddy) |
 | Mail (Stalwart setup) | Mail | port | done (setup wizard, DNS records, checks, accounts, certificate; same ports as on Android) |
 | Cluster | Cluster | port | done (the app's protocol: mutual TLS on 8801, the same 10-digit pairing code, so Linux and Android phones can join one cluster; manage another phone from this dashboard; copy and move files between phones; pairing requests only from the home network or the tailnet; no automatic discovery yet, pair by address; needs python-pyopenssl) |
 | MCP | Mcp | port | done (Streamable HTTP and SSE, token, audit log; the dashboard agent needs the AI page) |
@@ -79,7 +79,7 @@ API calls and the Kotlin sources, plus the measured notes in the handoff from th
 | Charge current limit | MediaTek sysfs | keep for other phones; on the C65 charging belongs to charge-guard | done; says "managed by the system" when there's no control |
 | zram | /sys/block/zram0 | keep for other phones; leave zram-generator's zram alone | done; only shows zram when zram-generator owns it |
 | Keep alive | Android doze, wake locks | Linux equivalent: an opt-in keep-awake file the phone's sleep script checks | later (the phone's side isn't made yet) |
-| Disks (USB drives) | mount through su | port | later |
+| Disks (USB drives) | mount through su | port | done (USB partitions only, mounted at /media/homedroid/<uuid>, shown in Files and Backups; ext4, f2fs, btrfs, xfs, vfat, exFAT and NTFS) |
 | CPU governor | sysfs | port, opt-in, careful with the phone's smoothness | done (off until turned on in Root) |
 | Reboot | `reboot` | port (systemctl reboot, asks first) | done (scheduled, off until turned on in Root) |
 | Root updates (install APK updates as root) | pm install | hide: Android only | hidden |

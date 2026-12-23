@@ -236,6 +236,7 @@ class Modules:
         self.core_hooks: dict = {}
         self.extra_core: list = []
         self.core_switches: dict = {}
+        self.tailscale = None  # tailscale.Tailscale, set by the App
         self.extra_specs: list = []  # built-in modules that run units of their own (web hosting, tunnel)  # id -> switch(on) returning an error or None  # built-in modules that report themselves (network tools)  # built-in switches with work to do, like the battery guard releasing its plug
         self.catalog = catalog.load(layout.asset("apps.json"))
         try:
@@ -618,7 +619,8 @@ class Modules:
                  "installed": present, "enabled": enabled,
                  "state": (st or "stopped") if present else "not installed", "restarts": int(p.get("NRestarts") or 0)}
             if c["id"] == "tailscale":
-                o["tailscale"] = {"status": {"state": "Running" if st == "running" else "Stopped"}}
+                o["tailscale"] = self.tailscale.json(st == "running") if self.tailscale else \
+                    {"status": {"state": "Running" if st == "running" else "Stopped"}}
             if c["id"] in self.resources:
                 o["resources"] = self.resources[c["id"]]
             result.append(o)
@@ -648,8 +650,16 @@ class Modules:
         c = next((x for x in CORE if x["id"] == core_id), None)
         if c is None:
             return f"no module {core_id}"
+        if on and core_id == "tailscale" and self.tailscale and body:
+            err = self.tailscale.save(body)
+            if err:
+                return err
         rc, out = systemctl("enable" if on else "disable", "--now", c["unit"])
-        return None if rc == 0 else (out.strip().splitlines() or ["systemctl failed"])[-1]
+        if rc != 0:
+            return (out.strip().splitlines() or ["systemctl failed"])[-1]
+        if on and core_id == "tailscale" and self.tailscale:
+            threading.Thread(target=self.tailscale.apply, name="tailscale-up", daemon=True).start()
+        return None
 
     def modules_json(self) -> dict:
         all_specs = {}

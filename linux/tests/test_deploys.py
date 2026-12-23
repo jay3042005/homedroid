@@ -124,8 +124,10 @@ class ApiTest(unittest.TestCase):
         # taken ports and cluster options are refused
         self.assertEqual(s.req("POST", "/api/deploys", {"name": "b", "repo": "https://x/y", "port": 13000})[0], 400)
         self.assertEqual(s.req("POST", "/api/deploys", {"name": "c", "repo": "https://x/y", "port": 8800})[0], 400)
-        st, _, body = s.req("POST", "/api/deploys", {"name": "d", "repo": "https://x/y", "port": 13001, "balanced": {"port": 9000}})
-        self.assertIn("across phones", json.loads(body)["error"])
+        st, _, body = s.req("POST", "/api/deploys", {"name": "d", "repo": "https://x/y", "port": 13001, "balanced": {"port": 9000, "policy": "x"}})
+        self.assertIn("policy", json.loads(body)["error"])
+        st, _, body = s.req("POST", "/api/deploys", {"name": "e", "repo": "https://x/y", "port": 13003, "balanced": {"port": 13001, "healthUri": "/ x"}})
+        self.assertEqual(st, 400, body)
         # settings keep a masked env value
         st, _, body = s.req("POST", "/api/deploys/my-site/settings", {"env": {"SECRET": "***", "NEW": "1"}, "branch": "dev",
                                                                        "replicated": False, "balanced": None})
@@ -185,6 +187,19 @@ class ApiTest(unittest.TestCase):
         self.assertIn("PORT=\"13002\"", spec.env_text)
         self.assertEqual(s.app.domains._resolve({"type": "deploy", "id": "site"}), ("proxy", 13002))
         self.assertEqual(s.app.domains._resolve({"type": "deploy", "id": "gone"})[0], "missing")
+
+
+
+class ClusterPartsTest(unittest.TestCase):
+    def test_balancer_snippet(self):
+        from hdlinux import deploys as dp
+        b = dp.parse_balance({"port": 9000})
+        self.assertEqual(b, {"port": 9000, "policy": "round_robin", "healthUri": "/", "interval": 10})
+        self.assertIsNone(dp.upstream("evil host", 80))
+        self.assertEqual(dp.upstream("fd00::1", 3000), "[fd00::1]:3000")
+        text = dp.balancer_snippet([("site", b, ["127.0.0.1:13000", "192.168.1.9:13000"])])
+        self.assertIn(":9000 {\n\treverse_proxy 127.0.0.1:13000 192.168.1.9:13000 {", text)
+        self.assertIn("health_uri /", text)
 
 
 if __name__ == "__main__":

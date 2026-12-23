@@ -219,6 +219,33 @@ class BetweenPhonesTest(unittest.TestCase):
         st, _, body = a.req("POST", "/api/deploys/site/move", {"from": self.bid})
         self.assertEqual(st, 409, body)
 
+    def test_roll_out_a_deployment(self):
+        a, b = self.a, self.b
+        d = a.app.deploys.validate({"repo": "https://example.com/x.git", "port": 13200, "replicated": True,
+                                    "balanced": {"port": 13201}}, "app", "App", False)
+        a.app.deploys.save([d])
+        for s in (a, b):
+            s.app.deploys.deploy = lambda did: None
+        with mock.patch("hdlinux.deploys.Deploys.healthy", staticmethod(lambda *x, **k: True)):
+            self.assertTrue(a.app.deploys.queue("app"))
+            j = self.wait_job(a)
+        self.assertIsNone(j["error"], j["log"])
+        r = b.app.deploys.get("app")
+        self.assertTrue(r["replica"])
+        self.assertEqual((r["port"], r["replicated"], r["balanced"]), (13200, False, None))
+        self.assertEqual(b.req("POST", "/api/deploys/app/settings", {"branch": "x"})[0], 409)
+        self.assertEqual(b.req("POST", "/api/deploys/app/replica", {})[0], 403)
+        # the balancer sends to this phone and the other one
+        loads = []
+        a.app.deploys.hosting = type("H", (), {"snippets": os.path.join(a.tmp, "snip"), "load": lambda self: loads.append(1)})()
+        b.app.cluster.state.peers[self.aid]["address"] = "127.0.0.1"
+        a.app.deploys.refresh_balancer()
+        with open(os.path.join(a.tmp, "snip", "homedroid-balancer.caddy")) as f:
+            self.assertIn(":13201 {\n\treverse_proxy 127.0.0.1:13200 {", f.read())
+        self.assertEqual(loads, [1])
+        a.app.deploys.refresh_balancer()
+        self.assertEqual(loads, [1])  # unchanged: Caddy isn't reloaded
+
     def test_remove_keeps_the_library_unless_confirmed(self):
         b = self.b
         open(os.path.join(b.layout.markers, "aria2"), "w").close()

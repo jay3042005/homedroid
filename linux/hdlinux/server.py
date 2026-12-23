@@ -153,6 +153,8 @@ class App:
         self.domains = Domains(layout, self.hosting, modules, lambda: self.firewall.rules, caddy_rules,
                                lambda did: (self.deploys.get(did) or {}).get("port"))
         self.hosting.after_files = self.domains.apply
+        self.deploys.hosting = self.hosting
+        self.deploys.cluster = lambda: self.cluster
         modules.extra_core.append(self.hosting.modules)
         modules.extra_specs.append(self.hosting.specs)
 
@@ -178,6 +180,9 @@ class App:
             config.set("nodeId", node)
         self.node_id = node
         self.moves = Moves(self)
+        from .tailscale import Tailscale
+        self.tailscale = Tailscale(self)
+        modules.tailscale = self.tailscale
         self.cluster = None
         try:
             from .cluster import Cluster
@@ -553,6 +558,13 @@ class Handler(BaseHTTPRequestHandler):
             if not app.cluster:
                 return self.error(404, "The cluster needs python-pyopenssl: sudo pacman -S python-pyopenssl")
             return app.cluster.proxy(self, seg[1], seg[2:], urlsplit(self.path).query, self.body)
+        if seg[0] == "tailscale":
+            try:
+                body = self.body_json() if method == "POST" else {}
+            except ValueError as e:
+                return self.error(400, str(e))
+            status, out = app.tailscale.route(method, seg[1:], body)
+            return self.json(out, status)
         if seg[0] == "cluster":
             if not app.cluster:
                 return self.error(409, "The cluster needs python-pyopenssl: sudo pacman -S python-pyopenssl, then restart homedroid")

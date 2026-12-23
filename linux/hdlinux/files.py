@@ -62,6 +62,10 @@ def roots(modules, extra_home: str = "/home") -> list[Root]:
     out.append(Root("home", "Home folders", extra_home))
     if os.path.isdir("/srv/homedroid"):
         out.append(Root("srv", "Homedroid folders (/srv/homedroid)", "/srv/homedroid"))
+    # USB drives the Disks feature mounted.
+    from .disks import mounted_volumes
+    for v in mounted_volumes():
+        out.append(Root("usb" + re.sub(r"[^a-z0-9]", "", v["uuid"].lower())[:30], f"USB disk {v['label']}", v["path"]))
     # USB drives and cards that udisks or the owner mounted.
     for base in ("/run/media", "/media", "/mnt"):
         try:

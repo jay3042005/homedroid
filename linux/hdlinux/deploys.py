@@ -23,7 +23,49 @@ from . import units
 from .units import SLICE, env_file_systemd, systemd_quote
 
 RESERVED_PORTS = {2019, 2283, 5432, 6379, 8022, 8080, 8081, 8090, 8091, 8096, 8123, 8800, 8801, 22, 53, 80}
-EDITABLE = ("branch", "build", "start", "runtime", "env", "autoDeploy", "pipeline")
+EDITABLE = ("branch", "build", "start", "runtime", "env", "autoDeploy", "pipeline", "replicated", "balanced")
+POLICIES = {"round_robin", "first", "least_conn", "ip_hash", "random"}
+BALANCER_SNIPPET = "homedroid-balancer.caddy"
+
+
+def parse_balance(o) -> dict | None:
+    """DeployCore.Balance.parse: the balancer settings, or None; ValueError when invalid."""
+    if not o:
+        return None
+    if not isinstance(o, dict):
+        raise ValueError("balanced must be an object")
+    port = o.get("port")
+    if not isinstance(port, int) or isinstance(port, bool) or not 1024 <= port <= 65535:
+        raise ValueError("the balancer port must be between 1024 and 65535")
+    policy = o.get("policy") or "round_robin"
+    if policy not in POLICIES:
+        raise ValueError(f"unknown balancing policy {policy}")
+    uri = o.get("healthUri") or "/"
+    # It's written into the Caddyfile: nothing that could end a token or a block.
+    if not isinstance(uri, str) or len(uri) > 200 or not re.fullmatch(r"/[A-Za-z0-9._~/?&=%+-]*", uri):
+        raise ValueError("the health check path must start with / and have no spaces")
+    interval = o.get("interval", 10)
+    if not isinstance(interval, int) or isinstance(interval, bool) or not 2 <= interval <= 3600:
+        raise ValueError("the health check interval must be 2–3600 seconds")
+    return {"port": port, "policy": policy, "healthUri": uri, "interval": interval}
+
+
+def upstream(host: str, port: int) -> str | None:
+    """A Caddy upstream for host:port, or None for anything that isn't a plain address or name."""
+    if not 1 <= port <= 65535 or "%" in host or not re.fullmatch(r"[0-9A-Za-z.:-]{1,253}", host):
+        return None
+    return f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
+
+
+def balancer_snippet(sites: list[tuple[str, dict, list[str]]]) -> str:
+    out = "# Managed by Homedroid: load-balanced deployments. Changes here are overwritten.\n"
+    for did, b, ups in sorted(sites):
+        if not ups:
+            continue
+        out += (f"\n# {did}\n:{b['port']} {{\n\treverse_proxy {' '.join(ups)} {{\n\t\tlb_policy {b['policy']}\n"
+                f"\t\tlb_try_duration 5s\n\t\thealth_uri {b['healthUri']}\n\t\thealth_interval {b['interval']}s\n"
+                "\t\thealth_timeout 5s\n\t\tfail_duration 30s\n\t}\n}\n")
+    return out
 MAX_UPLOAD = 512 << 20
 MAX_UNPACKED = 2048 << 20
 MAX_ENTRIES = 100_000
@@ -337,6 +379,8 @@ class Deploys:
         self.file = os.path.join(layout.state, "deploys.json")
         self.lock = threading.RLock()
         self.hook_failures: dict[str, tuple[int, float]] = {}
+        self.cluster = lambda: None  # the cluster, set by the App (rolling out, load balancing)
+        self.hosting = None  # web hosting's Caddy, set by the App (load balancing)
 
     # ---- storage ----
 
@@ -372,7 +416,7 @@ class Deploys:
         except OSError:
             return None
 
-    def validate(self, o: dict, did: str, name: str, imported: bool) -> dict:
+    def validate(self, o: dict, did: str, name: str, imported: bool, replica: bool = False) -> dict:
         source = o.get("source") or "git"
         if source not in ("git", "upload"):
             raise ValueError("source must be git or upload")
@@ -382,7 +426,8 @@ class Deploys:
         port = o.get("port")
         if not isinstance(port, int) or isinstance(port, bool) or not 1024 <= port <= 65535:
             raise ValueError("port must be between 1024 and 65535")
-        taken = {d["port"] for d in self.all() if d["id"] != did} | RESERVED_PORTS | {a.port for a in self.modules.catalog if a.port}
+        taken = {p for d in self.all() if d["id"] != did for p in (d["port"], (d.get("balanced") or {}).get("port")) if p} \
+            | RESERVED_PORTS | {a.port for a in self.modules.catalog if a.port}
         if port in taken:
             raise ValueError(f"port {port} is already used")
         runtime = o.get("runtime") or "auto"
@@ -391,14 +436,13 @@ class Deploys:
         env = o.get("env") or {}
         if not isinstance(env, dict) or not all(_ENV.fullmatch(k) for k in env):
             raise ValueError("environment variable names must be letters, digits and _")
-        if o.get("balanced"):
-            raise ValueError("Load balancing across phones isn't available on the Linux version yet")
-        if o.get("replicated"):
-            raise ValueError("Rolling a deployment out to other phones isn't available on the Linux version yet")
+        balance = None if replica else parse_balance(o.get("balanced"))
+        if balance and (balance["port"] == port or balance["port"] in taken):
+            raise ValueError(f"balancer port {balance['port']} is already used")
         return {"id": did, "name": name, "repo": repo if source == "git" else "", "branch": str(o.get("branch") or "").strip() or "main",
                 "port": port, "runtime": runtime, "build": str(o.get("build") or "").strip(), "start": str(o.get("start") or "").strip(),
                 "env": {k: str(v) for k, v in env.items()}, "autoDeploy": source == "git" and bool(o.get("autoDeploy")),
-                "source": source, "replicated": False, "replica": False, "balanced": None,
+                "source": source, "replicated": not replica and bool(o.get("replicated")), "replica": replica, "balanced": balance,
                 "pipeline": parse_pipeline(o.get("pipeline")),
                 "tokenHash": o.get("tokenHash", "") if imported else "",
                 "webhookSecret": o.get("webhookSecret", "") if imported else new_secret("whsec_")}
@@ -407,8 +451,8 @@ class Deploys:
         st = (states or {}).get(units.unit_name(self.service(d["id"])), (None, 0))
         return {"id": d["id"], "name": d["name"], "repo": _CREDS.sub("://***@", d["repo"]), "branch": d["branch"], "port": d["port"],
                 "runtime": d["runtime"], "build": d["build"], "start": d["start"], "env": {k: "***" for k in d["env"]},
-                "autoDeploy": d["autoDeploy"], "source": d["source"], "replicated": False, "replica": False, "balanced": None,
-                "pipeline": d.get("pipeline") or [], "hasToken": bool(d.get("tokenHash")), "hasWebhookSecret": bool(d.get("webhookSecret")),
+                "autoDeploy": d["autoDeploy"], "source": d["source"], "replicated": bool(d.get("replicated")),
+                "replica": bool(d.get("replica")), "balanced": d.get("balanced"), "pipeline": d.get("pipeline") or [], "hasToken": bool(d.get("tokenHash")), "hasWebhookSecret": bool(d.get("webhookSecret")),
                 "hooks": {"deploy": f"/hooks/deploy/{d['id']}", "artifact": f"/hooks/deploy/{d['id']}/artifact",
                           "github": f"/hooks/github/{d['id']}"},
                 "state": st[0] or "stopped", "restarts": st[1], "commit": self.meta(d["id"], "commit"),
@@ -570,6 +614,10 @@ class Deploys:
                 p = os.path.join(meta, name)
                 shutil.rmtree(p, ignore_errors=True) if os.path.isdir(p) else os.remove(p)
         shutil.rmtree(self.data_dir(did), ignore_errors=True)
+        try:
+            self.refresh_balancer()
+        except Exception:
+            pass
         return None
 
     def queue(self, did: str, done: threading.Event | None = None, result: list | None = None) -> bool:
@@ -579,6 +627,9 @@ class Deploys:
             err = None
             try:
                 err = self.deploy(did)
+                if not err and (self.get(did) or {}).get("replicated"):
+                    err = self.rollout(self.get(did))
+                self.refresh_balancer()
                 return err
             except Exception as e:
                 err = str(e)
@@ -603,6 +654,120 @@ class Deploys:
             return 500, {"ok": False, "error": result[0]}
         return 200, {"ok": True, "commit": self.meta(did, "commit")}
 
+    # ---- across the cluster (DeployOps.rollout and refreshBalancer) ----
+
+    def save_replica(self, did: str, o: dict) -> tuple[int, dict]:
+        """POST /api/deploys/<id>/replica from the phone that owns the deployment."""
+        if not re.fullmatch(r"[a-z0-9-]{1,64}", did):
+            return 400, {"error": "invalid deployment"}
+        with self.lock:
+            old = self.get(did)
+            if old and not old.get("replica"):
+                return 409, {"error": f"this phone has its own deployment called {did}"}
+            try:
+                d = self.validate({**o, "replicated": False, "balanced": None}, did, str(o.get("name") or did).strip() or did, True,
+                                  replica=True)
+            except ValueError as e:
+                return 400, {"error": str(e)}
+            self.save([x for x in self.all() if x["id"] != did] + [d])
+        return 200, {"ok": True}
+
+    def rollout(self, d: dict) -> str | None:
+        """Deploys [d] on each other phone in turn, waiting for its build and for it to answer, before going on."""
+        cl = self.cluster()
+        peers = list(cl.state.peers.values()) if cl else []
+        if not peers:
+            self.jobs.line("No other phones in the cluster to roll out to")
+            return None
+        from .cluster import request
+        for p in peers:
+            self.jobs.line(f"Rolling out to {p['name']}")
+            try:
+                if not p.get("address"):
+                    raise OSError("its address isn't known yet")
+                st, o = cl.peer_json(p, "POST", f"/api/deploys/{d['id']}/replica", d)
+                if st != 200:
+                    raise OSError(o.get("error") or f"answered {st}")
+                if d["source"] == "upload":
+                    art = self.artifact(d["id"])
+
+                    def send(sock, path=art):
+                        with open(path, "rb") as f:
+                            while chunk := f.read(1 << 16):
+                                sock.sendall(chunk)
+                    with request(cl.identity, p["address"], p["port"], p["fingerprint"], "POST", f"/api/deploys/{d['id']}/upload?wait=1",
+                                 {"Content-Type": "application/octet-stream"}, stream=send, length=os.path.getsize(art),
+                                 read_timeout=WAIT_S + 60) as res:
+                        st, o = res.status, res.json()
+                else:
+                    st, o = cl.peer_json(p, "POST", f"/api/deploys/{d['id']}/redeploy?wait=1", {}, read_timeout=WAIT_S + 60)
+                if st != 200:
+                    raise OSError(o.get("error") or f"answered {st}")
+                if not self.healthy(p["address"], d["port"], (d.get("balanced") or {}).get("healthUri") or "/"):
+                    raise OSError(f"it doesn't answer on port {d['port']}")
+                self.jobs.line(f"{p['name']} serves {d['name']}")
+            except Exception as e:
+                return f"rollout stopped at {p['name']}: {e or type(e).__name__}"
+        return None
+
+    @staticmethod
+    def healthy(host: str, port: int, uri: str, wait: float = 90) -> bool:
+        import http.client
+        deadline = time.time() + wait
+        while time.time() < deadline:
+            try:
+                c = http.client.HTTPConnection(host, port, timeout=5)
+                c.request("GET", uri)
+                ok = c.getresponse().status < 500
+                c.close()
+                if ok:
+                    return True
+            except (OSError, http.client.HTTPException):
+                pass
+            time.sleep(2)
+        return False
+
+    def refresh_balancer(self) -> None:
+        """Writes the Caddy snippet for balanced deployments (this phone first, then each phone that has it)."""
+        if not self.hosting:
+            return
+        balanced = [d for d in self.all() if d.get("balanced")]
+        path = os.path.join(self.hosting.snippets, BALANCER_SNIPPET)
+        if not balanced and not os.path.exists(path):
+            return
+        others: list[tuple[str, list]] = []
+        cl = self.cluster()
+        for p in (list(cl.state.peers.values()) if cl and balanced else []):
+            if not p.get("address"):
+                continue
+            try:
+                st, o = cl.peer_json(p, "GET", "/api/deploys", read_timeout=6)
+            except Exception:
+                continue
+            if st == 200 and isinstance(o, list):
+                others.append((p["address"], o))
+        sites = []
+        for d in balanced:
+            ups = [f"127.0.0.1:{d['port']}"]
+            for host, lst in others:
+                hit = next((x for x in lst if isinstance(x, dict) and x.get("id") == d["id"]), None)
+                u = upstream(host, int(hit.get("port") or 0)) if hit else None
+                if u and u not in ups:
+                    ups.append(u)
+            sites.append((d["id"], d["balanced"], ups))
+        text = balancer_snippet(sites)
+        try:
+            with open(path) as f:
+                if f.read() == text:
+                    return
+        except OSError:
+            pass
+        os.makedirs(self.hosting.snippets, exist_ok=True)
+        with open(path + ".tmp", "w") as f:
+            f.write(text)
+        os.replace(path + ".tmp", path)
+        self.hosting.load()
+
     def auto_deploy_loop(self) -> None:
         def loop():
             while True:
@@ -621,6 +786,15 @@ class Deploys:
                         self.queue(d["id"])
                         break
         threading.Thread(target=loop, name="auto-deploy", daemon=True).start()
+
+        def balancer():
+            while True:
+                time.sleep(60)  # phones joining, leaving or deploying change the upstreams
+                try:
+                    self.refresh_balancer()
+                except Exception:
+                    pass
+        threading.Thread(target=balancer, name="balancer", daemon=True).start()
 
     # ---- the API ----
 
@@ -685,6 +859,10 @@ class Deploys:
             return 200, self.list_json()
         if method == "POST" and not seg:
             return self.create(body)
+        if len(seg) == 2 and seg[1] == "replica":
+            if not peer:
+                return 403, {"error": "Only other phones in the cluster can do this"}
+            return self.save_replica(seg[0], body) if method == "POST" else (404, {"error": "no such endpoint"})
         d = self.get(seg[0]) if seg else None
         if d is None:
             return 404, {"error": f"no deployment {seg[0] if seg else ''}"}
@@ -709,21 +887,21 @@ class Deploys:
             self._change(did, {"tokenHash": token_hash(token)})
             return 200, {"token": token, "url": f"/hooks/deploy/{did}"}
         if method == "POST" and action == "settings" and not rest:
+            if d.get("replica"):
+                return 409, {"error": "This is a copy another phone rolled out: change it on that phone"}
             merged = dict(d)
             for k in EDITABLE:
                 if k in body:
                     merged[k] = body[k]
             if isinstance(body.get("env"), dict):
                 merged["env"] = {k: (d["env"][k] if str(v) in ("***", "") and k in d["env"] else str(v)) for k, v in body["env"].items()}
-            for k in ("balanced", "replicated"):
-                if body.get(k):
-                    merged[k] = body[k]
             try:
                 nxt = self.validate(merged, did, d["name"], True)
             except ValueError as e:
                 return 400, {"error": str(e)}
             with self.lock:
                 self.save([nxt if x["id"] == did else x for x in self.all()])
+            threading.Thread(target=self.refresh_balancer, daemon=True).start()
             return 200, self.public(nxt)
         if method == "POST" and action == "pipeline" and not rest:
             try:

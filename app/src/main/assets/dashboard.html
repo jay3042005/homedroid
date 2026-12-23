@@ -11365,7 +11365,7 @@ ROOT_UI['disks'] = {
         <span class="hint">${esc(when)}</span></div>
       ${on ? '' : `<div class="hint">${esc(c.needOn)}</div>`}
       ${st.scanned ? (rows.length ? rows.join('') : `<div class="hint">${esc(c.none)}</div>`) : `<div class="hint">${esc(c.neverScanned)}</div>`}
-      ${gone.join('')}<div class="hint">${esc(c.info)}</div></div>`;
+      ${gone.join('')}<div class="hint">${esc(typeof document !== 'undefined' && document.documentElement?.dataset.platform === 'linux' ? linuxText().disksInfo : c.info)}</div></div>`;
   },
 };
 const rtDiskCopy = () => ROOT_UI['disks'].copy[rtLocale] || ROOT_UI['disks'].copy.en;
@@ -12554,8 +12554,8 @@ function setPlatform(platform) {
   style.textContent = linux ? `html[data-platform="linux"] .nav a[data-tab]${LINUX_TABS.map(t => `:not([data-tab="${t}"])`).join('')},
 html[data-platform="linux"] .ng:not(:has(${keep})), html[data-platform="linux"] [data-nodewrap],
 html[data-platform="linux"] select[name="control"] option[value="root"],
-html[data-platform="linux"] label.check:has(input[name="replicated"]), html[data-platform="linux"] label.check:has(input[name="balOn"]),
-html[data-platform="linux"] #depBal, html[data-platform="linux"] [data-act="aiRuntimeFile"],
+html[data-platform="linux"] [data-act="aiRuntimeFile"],
+html[data-platform="linux"] #modalForm label.check:has(input[name="proxy"]),
 html[data-platform="linux"] select[name="device"] option[value="gpu"] { display: none !important; }` : '';
   const idle = $('#termBox .term-idle');
   if (linux && idle) idle.textContent = linuxText().termIdle;
@@ -12567,12 +12567,14 @@ const linuxCopy = {
     storageField: 'Folder on the phone', storageSave: 'Save', storageSaved: '%1 now uses %2. Existing files were not moved.', storageInside: 'inside Homedroid',
     termIdle: 'Connect to open a shell as the phone\u2019s own user, or pick Alpine above for the module system.',
     fwPanel: 'On Linux every address follows these rules, the phone\u2019s own 127.0.0.1 too. Web site rules apply to web hosting, port 80 and port forwarding.',
-    aiBuild: 'Install llama.cpp to run models on this phone. It is built here for this CPU, which takes a while; the phone stays usable meanwhile.'},
+    aiBuild: 'Install llama.cpp to run models on this phone. It is built here for this CPU, which takes a while; the phone stays usable meanwhile.',
+    disksInfo: 'Mounted disks are in /media/homedroid and show up in Files and Backups as \u201cUSB disk \u2026\u201d: give a module a folder on one from its storage setting. They stay mounted while Homedroid restarts.'},
   'pt-BR': {storage: 'Pasta', storageTitle: 'Pasta: %1', storageText: 'Onde o %1 guarda %2 no telefone. Os arquivos existentes não são movidos. Deixe vazio para manter dentro do Homedroid.',
     storageField: 'Pasta no telefone', storageSave: 'Salvar', storageSaved: '%1 agora usa %2. Os arquivos existentes não foram movidos.', storageInside: 'dentro do Homedroid',
     termIdle: 'Conecte para abrir um shell com o usuário do telefone, ou escolha Alpine acima para o sistema dos módulos.',
     fwPanel: 'No Linux, todo endereço segue estas regras, inclusive o 127.0.0.1 do próprio telefone. As regras de sites valem para a hospedagem web, a porta 80 e o encaminhamento de portas.',
-    aiBuild: 'Instale o llama.cpp para rodar modelos neste telefone. Ele é compilado aqui para este processador, o que leva um tempo; o telefone continua usável enquanto isso.'},
+    aiBuild: 'Instale o llama.cpp para rodar modelos neste telefone. Ele é compilado aqui para este processador, o que leva um tempo; o telefone continua usável enquanto isso.',
+    disksInfo: 'Os discos montados ficam em /media/homedroid e aparecem em Arquivos e Backups como \u201cUSB disk \u2026\u201d: escolha uma pasta em um deles na configuração de armazenamento de um módulo. Eles continuam montados quando o Homedroid reinicia.'},
 };
 const linuxText = () => linuxCopy[moduleConnectionLocale()] || linuxCopy.en;
 const linuxFill = (t, ...v) => v.reduce((s, x, i) => s.replace(`%${i + 1}`, x), t);

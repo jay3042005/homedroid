@@ -15,6 +15,8 @@ from hdlinux.features import ChargeCurrent, Cpu, Ports, Reboot, Root, Store, The
 from hdlinux.layout import Layout  # noqa: E402
 from hdlinux.modules import Config, Jobs, Modules  # noqa: E402
 from hdlinux.server import App, serve  # noqa: E402
+from hdlinux.disks import Disks  # noqa: E402
+from hdlinux.terminal import terminal_user  # noqa: E402
 
 
 def ensure_password(layout: Layout) -> None:
@@ -58,7 +60,7 @@ def main() -> int:
     ports = Ports(store, log, args.port, lambda: modules.app_enabled("adguard"))
     modules.after_reconcile.append(ports.refresh)
     root = Root(config, [ports, ChargeCurrent(store), ThermalGuard(store, modules, log), WifiWatchdog(store, log), Zram(store),
-                         Reboot(store, log), Cpu(store)])
+                         Reboot(store, log), Cpu(store), Disks(store, modules, lambda: terminal_user(config))])
 
     app = App(layout, config, modules, root, jobs)
     httpd = serve(app, args.host, args.port)

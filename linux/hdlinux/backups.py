@@ -255,6 +255,9 @@ class Backups:
         for label, p in (("Home folders", "/home"), ("Server folders (/srv)", "/srv")):
             if os.path.isdir(p):
                 out.append({"label": label, "path": p, "removable": False})
+        from .disks import mounted_volumes
+        for v in mounted_volumes():
+            out.append({"label": f"USB disk {v['label']}", "path": v["path"], "removable": True})
         for base in ("/run/media", "/mnt", "/media"):
             try:
                 for n in sorted(os.listdir(base)):
