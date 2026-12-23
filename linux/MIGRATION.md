@@ -59,7 +59,7 @@ API calls and the Kotlin sources, plus the measured notes in the handoff from th
 | Databases, Documents | Databases (SQLite) | port (Python's sqlite3) | done |
 | Dynamic DNS | Ddns | port | done |
 | Firewall (who may open the dashboard) | Firewall | port | done (web rules: Caddy, port 80 and port forwarding) |
-| Domains, request logs | Domains + Caddy | port with Web hosting | later |
+| Domains, request logs | Domains + Caddy | port with Web hosting | done (needs Caddy 2.7 or newer, as Arch ships; deployment targets wait for Deployments) |
 | Deployments, pipelines, hooks | Deploys, DeployApi | port | later |
 | Mail (Stalwart setup) | Mail | port | later |
 | Cluster | Cluster | port | later |

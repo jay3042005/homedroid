@@ -35,7 +35,7 @@ def caddy_rules(rules: list[dict]) -> str:
     return out or "# No firewall rules for web sites.\n"
 
 
-def default_caddyfile(snippets: str) -> str:
+def default_caddyfile() -> str:
     return (
         "{\n"
         "\t# A root-only Unix socket, never a TCP port: the admin API can replace the whole config.\n"
@@ -44,7 +44,6 @@ def default_caddyfile(snippets: str) -> str:
         "\tauto_https off\n"
         "}\n\n"
         f":{WEB_PORT} {{\n"
-        f"\timport {snippets}/*.caddy\n"
         f"\troot * {WWW}\n"
         "\tencode gzip\n"
         "\tfile_server\n"
@@ -52,8 +51,9 @@ def default_caddyfile(snippets: str) -> str:
 
 
 class Hosting:
-    def __init__(self, layout, config, firewall_rules=lambda: []):
-        self.layout, self.config, self.firewall_rules = layout, config, firewall_rules
+    def __init__(self, layout, config):
+        self.layout, self.config = layout, config
+        self.after_files = lambda: None  # writes the managed snippets (domains.apply)
         self.etc = os.path.join(layout.state, "etc")
         self.caddyfile = os.path.join(self.etc, "Caddyfile")
         self.snippets = os.path.join(self.etc, "Caddyfile.d")
@@ -117,32 +117,45 @@ class Hosting:
                 f.write("<!doctype html><title>Homedroid</title><p>Put your site in /srv/homedroid/www.</p>\n")
         if not os.path.exists(self.caddyfile):
             with open(self.caddyfile, "w") as f:
-                f.write(default_caddyfile(self.snippets))
-        self.write_firewall()
-
-    def write_firewall(self) -> bool:
-        """The firewall snippet; true when it changed (then Caddy is reloaded)."""
-        path = os.path.join(self.snippets, "firewall.caddy")
-        text = caddy_rules(self.firewall_rules())
+                f.write(default_caddyfile())
+        else:  # the first Linux version imported its snippets inside the :8080 site; they are top-level now
+            with open(self.caddyfile) as f:
+                text = f.read()
+            old = f"\timport {self.snippets}/*.caddy\n"
+            if old in text:
+                with open(self.caddyfile, "w") as f:
+                    f.write(text.replace(old, ""))
         try:
-            with open(path) as f:
-                if f.read() == text:
-                    return False
+            os.remove(os.path.join(self.snippets, "firewall.caddy"))
         except OSError:
             pass
-        os.makedirs(self.snippets, exist_ok=True)
-        with open(path + ".new", "w") as f:
-            f.write(text)
-        os.replace(path + ".new", path)
-        return True
+        self.after_files()
 
-    def reload(self) -> str | None:
-        """Applies a changed Caddyfile or snippet through the admin socket; an error message if Caddy refused it."""
-        if not self.web_on() or not self.binary("caddy"):
+    def _caddy(self, args: list[str]) -> str | None:
+        try:
+            p = subprocess.run([self.binary("caddy"), *args], capture_output=True, text=True, timeout=30)
+        except (OSError, subprocess.SubprocessError) as e:
+            return str(e) or "Couldn't run caddy"
+        if p.returncode == 0:
             return None
-        p = subprocess.run([self.binary("caddy"), "reload", "--config", self.caddyfile, "--adapter", "caddyfile",
-                            "--address", f"unix/{ADMIN_SOCKET}"], capture_output=True, text=True, timeout=30)
-        return None if p.returncode == 0 else (p.stderr.strip().splitlines() or ["caddy reload failed"])[-1][:300]
+        last = ((p.stderr or p.stdout).strip().splitlines() or ["caddy failed"])[-1]
+        m = re.search(r'"msg":"([^"]*)".*"error":"([^"]*)"', last)
+        return f"{m.group(1)}: {m.group(2)}" if m else last[:500]
+
+    def load(self) -> str | None:
+        """Loads the config into the running Caddy through its admin socket, or only checks it when Caddy is off.
+        An error message if Caddy refused it."""
+        if not self.binary("caddy"):
+            return None
+        from .modules import unit_states
+        running = (unit_states([units.unit_name("web")]).get(units.unit_name("web"), (None, 0))[0] == "running")
+        if running and self._caddy(["reload", "--config", self.caddyfile, "--adapter", "caddyfile",
+                                    "--address", f"unix/{ADMIN_SOCKET}"]) is None:
+            return None
+        err = self._caddy(["adapt", "--config", self.caddyfile, "--adapter", "caddyfile"])
+        if err is None and running:
+            subprocess.run(["systemctl", "restart", "--no-block", units.unit_name("web")], capture_output=True)
+        return err
 
     def specs(self) -> list:
         from .units import UnitSpec
@@ -154,13 +167,15 @@ class Hosting:
         if self.web_on() and caddy:
             self.ensure_files()
             data = os.path.join(self.layout.state, "caddy")
+            os.makedirs(os.path.join(self.layout.state, "logs"), exist_ok=True)
             env = env_file_systemd({"XDG_DATA_HOME": data, "XDG_CONFIG_HOME": data, "HOME": data})
             env_file = os.path.join(self.layout.envdir, "web.env")
             unit = "\n".join(head[:2] + ["Description=Homedroid web hosting (Caddy)"] + head[2:] + [
                 "[Service]", f"Slice={SLICE}", "Type=exec", f"EnvironmentFile={env_file}",
                 "ExecStartPre=/bin/sh -c 'mkdir -p /run/homedroid && chmod 700 /run/homedroid && rm -f " + ADMIN_SOCKET + "'",
                 "ExecStart=" + " ".join(systemd_quote(a) for a in [caddy, "run", "--config", self.caddyfile, "--adapter", "caddyfile"]),
-                "ProtectSystem=strict", f"ReadWritePaths={data} /run/homedroid", "ProtectHome=read-only", "PrivateTmp=yes",
+                "ProtectSystem=strict", f"ReadWritePaths={data} /run/homedroid {os.path.join(self.layout.state, 'logs')}",
+                "ProtectHome=read-only", "PrivateTmp=yes",
                 "NoNewPrivileges=yes", *restart]) + "\n"
             os.makedirs(data, exist_ok=True)
             out.append(UnitSpec("web", "web", unit, env_file, env, []))

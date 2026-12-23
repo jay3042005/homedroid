@@ -26,7 +26,8 @@ from .ddns import Ddns
 from . import directshare
 from .directshare import DirectShare
 from .files import FileBrowser
-from .hosting import Hosting
+from .domains import Domains
+from .hosting import Hosting, caddy_rules
 from .network import NetworkTools
 from .firewall import Firewall
 from .modules import CORE, SIMPLE_CORE, Modules
@@ -127,7 +128,9 @@ class App:
         self.network = NetworkTools(config, modules.alpine, jobs, self.metrics)
         modules.extra_core.append(self.network.module)
         modules.core_switches["network"] = lambda on, body: self.network.enable(on)
-        self.hosting = Hosting(layout, config, lambda: self.firewall.rules)
+        self.hosting = Hosting(layout, config)
+        self.domains = Domains(layout, self.hosting, modules, lambda: self.firewall.rules, caddy_rules)
+        self.hosting.after_files = self.domains.apply
         modules.extra_core.append(self.hosting.modules)
         modules.extra_specs.append(self.hosting.specs)
 
@@ -141,11 +144,7 @@ class App:
         modules.core_switches["web"] = switch(self.hosting.set_web)
         modules.core_switches["tunnel"] = switch(self.hosting.set_tunnel)
 
-        def firewall_changed():
-            if self.hosting.write_firewall():
-                return self.hosting.reload()
-            return None
-        self.firewall.on_change = firewall_changed
+        self.firewall.on_change = self.domains.apply
         self.ssh = Ssh(layout, config)
         self.terminals = Terminals(layout, config, self.ssh)
         self.forwards = PortForwards(os.path.join(layout.state, "port-forwards.json"),
@@ -553,6 +552,13 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError as e:
                 return self.error(400, str(e))
             status, out = app.battery_guard.handle(method, [x for x in seg[1:] if x], body)
+            return self.json(out, status)
+        if seg[0] == "domains":
+            try:
+                body = self.body_json() if method == "POST" else {}
+            except ValueError as e:
+                return self.error(400, str(e))
+            status, out = app.domains.handle(method, [x for x in seg[1:] if x], body, query)
             return self.json(out, status)
         if seg[0] == "ddns":
             try:
