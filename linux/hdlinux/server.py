@@ -24,6 +24,7 @@ from .batteryguard import BatteryGuard
 from .databases import Databases
 from .ddns import Ddns
 from .mail import Mail
+from .mcp import Mcp
 from .deploys import Deploys, github_signature_valid, push_branch, token_matches
 from . import directshare
 from .directshare import DirectShare
@@ -132,6 +133,8 @@ class App:
         modules.core_switches["network"] = lambda on, body: self.network.enable(on)
         self.deploys = Deploys(layout, modules, jobs, config)
         self.mail = Mail(modules, jobs)
+        self.port = 8800
+        self.mcp = Mcp(self, VERSION)
         modules.extra_specs.append(self.deploys.specs)
         self.hosting = Hosting(layout, config)
         self.domains = Domains(layout, self.hosting, modules, lambda: self.firewall.rules, caddy_rules,
@@ -393,6 +396,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.error(403, "This address is blocked by the dashboard firewall")
         if path.startswith("/hooks/"):
             return self.hook(path, query)
+        if path in ("/mcp", "/mcp/sse", "/mcp/messages"):
+            return app.mcp.http(self, path, query)
         if path == "/api/direct-share" or path.startswith("/api/direct-share/"):
             return self.direct_share(path.removeprefix("/api/direct-share/"))
         if self.command == "GET" and path in ("/share", "/share/", "/share/app.js"):
@@ -501,6 +506,13 @@ class Handler(BaseHTTPRequestHandler):
             return self.json({"ok": True, "ids": eligible})
         if method == "GET" and seg == ["services"]:
             return self.json(m.services_json())
+        if seg[0] == "mcp":
+            try:
+                body = self.body_json() if method == "POST" else {}
+            except ValueError as e:
+                return self.error(400, str(e))
+            status, out = app.mcp.api(method, [x for x in seg[1:] if x], body, query, self.client_address[0])
+            return self.json(out, status)
         if seg[0] == "mail":
             try:
                 body = self.body_json() if method in ("POST", "DELETE") else {}
@@ -904,6 +916,7 @@ class Handler(BaseHTTPRequestHandler):
 
 def serve(app: App, host: str, port: int) -> ThreadingHTTPServer:
     Handler.app = app
+    app.port = port
     httpd = ThreadingHTTPServer((host, port), Handler)
     httpd.daemon_threads = True
     return httpd

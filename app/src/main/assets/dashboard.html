@@ -12543,7 +12543,7 @@ const viewerBlocks = act => document.documentElement.dataset.role === 'viewer' &
 // The same page is served by homedroidd on a phone that boots Linux (linux/ in the repository). Its status and
 // login answers carry platform "linux"; menus it doesn't serve yet are hidden instead of failing. Keep LINUX_TABS
 // in step with linux/MIGRATION.md.
-const LINUX_TABS = ['overview', 'modules', 'deploys', 'mail', 'files', 'ssh', 'port-forwarding', 'firewall', 'domains', 'request-logs', 'ddns', 'network', 'databases', 'documents', 'wol', 'battery', 'backups', 'root', 'settings'];
+const LINUX_TABS = ['overview', 'modules', 'deploys', 'mail', 'mcp', 'files', 'ssh', 'port-forwarding', 'firewall', 'domains', 'request-logs', 'ddns', 'network', 'databases', 'documents', 'wol', 'battery', 'backups', 'root', 'settings'];
 function setPlatform(platform) {
   const linux = platform === 'linux';
   if (!platform && document.documentElement.dataset.platform) return;
