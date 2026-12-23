@@ -19,7 +19,10 @@ from urllib.parse import urlsplit, parse_qs
 
 from . import VERSION, device, units
 from .features import Root
-from .modules import CORE, Modules
+from .backups import Backups
+from .files import FileBrowser
+from .modules import CORE, SIMPLE_CORE, Modules
+from .wol import WakeOnLan
 
 COOKIE = "homedroid_session"
 SESSION_S = 30 * 86400
@@ -32,7 +35,8 @@ SECURITY_HEADERS = {
 }
 VENDOR = {"xterm.js", "xterm.css", "addon-fit.js", "JetBrainsMono-Regular.woff2"}
 # Menus a browser can open directly (DirectLinksCore): same page, same login.
-PAGE_PATHS = re.compile(r"^/(overview|modules|apps|services|logs|settings|root|files|ai|deploys|network|cluster)/?$")
+PAGE_PATHS = re.compile(r"^/(overview|modules|apps|services|logs|settings|root|files|ai|deploys|network|cluster|wol|backups|"
+                        r"port-forwarding|ssh|databases|documents|domains|ddns|firewall|battery|mail)/?$")
 MAX_BODY = 1 << 20
 
 
@@ -95,6 +99,9 @@ class App:
         self.jobs = jobs
         self.auth = Auth(layout.password_file)
         self.metrics = device.Metrics()
+        self.files = FileBrowser(modules)
+        self.wol = WakeOnLan(os.path.join(layout.state, "wol.json"))
+        self.backups = Backups(modules, os.path.join(layout.state, "backups.json"))
         node = config.get("nodeId")
         if not node:
             node = secrets.token_hex(8)
@@ -109,7 +116,7 @@ class App:
         return device.status(self.metrics, self.layout.state, VERSION, self.node_id, socket.gethostname())
 
     def settings(self) -> dict:
-        return {"autostart": True, "cameraEnabled": False, "wolEnabled": False, "irEnabled": False,
+        return {"autostart": True, "cameraEnabled": False, "wolEnabled": self.config.get("wolEnabled", False), "irEnabled": False,
                 "dashboardPort": self.config.get("port", 8800), "sshPort": 22, "webPort": 8080, "appsDns": "",
                 "memoryOnlyLogs": False, "viewerPasswordSet": False, "platform": "linux"}
 
@@ -208,17 +215,21 @@ class Handler(BaseHTTPRequestHandler):
 
     def _route(self):
         app = self.app
+        url = urlsplit(self.path)
+        path, query = url.path, parse_qs(url.query)
         # Read the whole body first: an answer sent before it would leave it to be parsed as the next request.
         try:
             n = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             n = -1
-        if n < 0 or n > MAX_BODY:
+        # A file upload streams its body to disk itself (files.py); everything else is read here.
+        streamed = self.command == "PUT" and path.startswith("/api/files/")
+        if not streamed and (n < 0 or n > MAX_BODY):
             self.close_connection = True
             return self.error(413, "Request body is too large")
-        self.body = self.rfile.read(n) if n else b""
-        url = urlsplit(self.path)
-        path, query = url.path, parse_qs(url.query)
+        self.body = b"" if streamed else (self.rfile.read(n) if n else b"")
+        if streamed:
+            self.close_connection = True  # an unread upload body must never be parsed as the next request
         if self.command in ("GET", "HEAD") and (path in ("/", "/index.html") or PAGE_PATHS.match(path)):
             return self.page()
         if self.command == "GET" and path == "/favicon.svg":
@@ -329,6 +340,24 @@ class Handler(BaseHTTPRequestHandler):
                 return self.error(400, str(e))
             status, out = app.root.handle(method, seg[1:], body)
             return self.json(out, status)
+        if seg[0] == "files":
+            return self.app.files.handle(self, method, [x for x in seg[1:] if x], query)
+        if seg[0] == "backups":
+            try:
+                body = self.body_json() if method == "POST" else {}
+            except ValueError as e:
+                return self.error(400, str(e))
+            status, out = app.backups.handle(method, seg[1:], body, query)
+            return self.json(out, status)
+        if seg[0] == "wol":
+            if not app.config.get("wolEnabled", False):
+                return self.error(409, "Turn on Wake on LAN in Modules first")
+            try:
+                body = self.body_json() if method == "POST" else {}
+            except ValueError as e:
+                return self.error(400, str(e))
+            status, out = app.wol.handle(method, seg[1:], body)
+            return self.json(out, status)
         if seg[:2] == ["ui", "prefs"]:
             return self.prefs(method)
         if method == "GET" and len(seg) == 3 and seg[0] == "services" and seg[2] == "logs":
@@ -358,7 +387,7 @@ class Handler(BaseHTTPRequestHandler):
             body = self.body_json()
         except ValueError as e:
             return self.error(400, str(e))
-        if any(c["id"] == app_id for c in CORE):
+        if any(c["id"] == app_id for c in CORE) or app_id in SIMPLE_CORE:
             if action not in ("enable", "disable"):
                 return self.error(400, "built-in modules can only be enabled or disabled")
             err = m.set_core(app_id, action == "enable")

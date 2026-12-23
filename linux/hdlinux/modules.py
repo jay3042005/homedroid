@@ -202,6 +202,10 @@ CORE = [
 ]
 
 
+# Built-in modules that are only a switch in config.json.
+SIMPLE_CORE = {"wol": "wolEnabled"}
+
+
 class Modules:
     def __init__(self, layout: Layout, config: Config, jobs: Jobs):
         self.layout = layout
@@ -591,9 +595,16 @@ class Modules:
             if c["id"] in self.resources:
                 o["resources"] = self.resources[c["id"]]
             result.append(o)
+        wol = self.config.get("wolEnabled", False)
+        result.append({"id": "wol", "name": "Wake on LAN", "kind": "core", "installed": True, "enabled": wol, "port": 0,
+                       "description": "Wake computers at home from anywhere: the phone sends the magic packet on your network.",
+                       "state": "ready" if wol else "stopped"})
         return result
 
     def set_core(self, core_id: str, on: bool) -> str | None:
+        if core_id in SIMPLE_CORE:
+            self.config.set(SIMPLE_CORE[core_id], on)
+            return None
         c = next((x for x in CORE if x["id"] == core_id), None)
         if c is None:
             return f"no module {core_id}"

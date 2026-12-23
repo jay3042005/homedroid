@@ -36,7 +36,7 @@ API calls and the Kotlin sources, plus the measured notes in the handoff from th
 | Web hosting | bundled Caddy on 8080 | Linux equivalent: Arch's caddy, config written by homedroidd | later |
 | Cloudflare Tunnel | bundled cloudflared | Linux equivalent: Arch's cloudflared | later |
 | AI (chat, OpenAI-compatible API, routines, briefs) | llama.cpp for Android, cloud providers | port (CPU llama.cpp, providers as is) | later |
-| Wake on LAN | magic packet | port | next |
+| Wake on LAN | magic packet | port | done |
 | Battery guard (smart plug) | battery level + HTTP plug | port, smart plug only: charging stays with the phone's own charge-guard | later |
 | Network tools (discovery, DNS, scans, speed test) | NetworkTools | port | later |
 | IPCam | Android camera, MediaCodec | hide: the C65's camera has no Linux driver path for this yet | hidden |
@@ -51,8 +51,8 @@ API calls and the Kotlin sources, plus the measured notes in the handoff from th
 | Root page | RootFeatures | port, per feature below | done |
 | Settings: dashboard password, start on boot, logs, DNS | Config | port (password, DNS); start on boot is systemd's | next |
 | Diagnostics report | DiagnosticsCore | port | next |
-| Files | FileBrowser | port | next |
-| Backups | Backups | port | next |
+| Files | FileBrowser | port | done |
+| Backups | Backups | port | done |
 | Terminal | sshd's terminal listener | port (a pty in homedroidd over the same WebSocket) | next |
 | SSH keys, sessions, history | SshAdmin | Linux equivalent: OpenSSH's authorized_keys | later |
 | Port forwarding | PortForwarder | port | next |
