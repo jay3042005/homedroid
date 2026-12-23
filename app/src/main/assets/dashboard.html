@@ -12543,7 +12543,7 @@ const viewerBlocks = act => document.documentElement.dataset.role === 'viewer' &
 // The same page is served by homedroidd on a phone that boots Linux (linux/ in the repository). Its status and
 // login answers carry platform "linux"; menus it doesn't serve yet are hidden instead of failing. Keep LINUX_TABS
 // in step with linux/MIGRATION.md.
-const LINUX_TABS = ['overview', 'modules', 'files', 'ssh', 'port-forwarding', 'firewall', 'domains', 'request-logs', 'ddns', 'network', 'databases', 'documents', 'wol', 'battery', 'backups', 'root', 'settings'];
+const LINUX_TABS = ['overview', 'modules', 'deploys', 'files', 'ssh', 'port-forwarding', 'firewall', 'domains', 'request-logs', 'ddns', 'network', 'databases', 'documents', 'wol', 'battery', 'backups', 'root', 'settings'];
 function setPlatform(platform) {
   const linux = platform === 'linux';
   if (!platform && document.documentElement.dataset.platform) return;
@@ -12553,7 +12553,9 @@ function setPlatform(platform) {
   const keep = LINUX_TABS.map(t => `a[data-tab="${t}"]`).join(', ');
   style.textContent = linux ? `html[data-platform="linux"] .nav a[data-tab]${LINUX_TABS.map(t => `:not([data-tab="${t}"])`).join('')},
 html[data-platform="linux"] .ng:not(:has(${keep})), html[data-platform="linux"] [data-nodewrap],
-html[data-platform="linux"] select[name="control"] option[value="root"] { display: none !important; }` : '';
+html[data-platform="linux"] select[name="control"] option[value="root"],
+html[data-platform="linux"] label.check:has(input[name="replicated"]), html[data-platform="linux"] label.check:has(input[name="balOn"]),
+html[data-platform="linux"] #depBal { display: none !important; }` : '';
   const idle = $('#termBox .term-idle');
   if (linux && idle) idle.textContent = linuxText().termIdle;
   const fwFirst = $('[data-view="firewall"] ol li');

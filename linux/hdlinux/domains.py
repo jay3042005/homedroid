@@ -236,8 +236,8 @@ def filter_logs(lines: list[str], host_: str | None, status: str | None, limit: 
 
 
 class Domains:
-    def __init__(self, layout, hosting, modules, firewall_rules, caddy_rules):
-        self.layout, self.hosting, self.modules = layout, hosting, modules
+    def __init__(self, layout, hosting, modules, firewall_rules, caddy_rules, deploy_port=lambda did: None):
+        self.layout, self.hosting, self.modules, self.deploy_port = layout, hosting, modules, deploy_port
         self.firewall_rules, self.caddy_rules = firewall_rules, caddy_rules
         self.file = os.path.join(layout.state, "domains.json")
         self.managed = os.path.join(hosting.snippets, "homedroid-domains.caddy")
@@ -278,7 +278,8 @@ class Domains:
             from . import hosting as h
             return ("static", os.path.join(h.WWW, t.get("path", "")).rstrip("/"))
         if kind == "deploy":
-            return ("missing", "Deployments aren't available on the Linux version yet")
+            port = self.deploy_port(t.get("id"))
+            return ("proxy", port) if port else ("missing", f"The deployment {t.get('id')} no longer exists")
         return ("missing", "No target")
 
     def apply(self) -> str | None:

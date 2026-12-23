@@ -79,8 +79,12 @@ unticked); switching the card off closes the ports.
 - Terminal & SSH: the web terminal opens a login shell as the phone's own user (the first account in `/home`,
   or set `"terminalUser": "name"` in `/var/lib/homedroid/config.json`), or `/bin/sh` in Alpine. The SSH keys list
   is that user's `~/.ssh/authorized_keys`; sessions come from sshd's journal. sshd's own settings are not touched.
-- Port forwarding: TCP/UDP rules to devices on the LAN. Until there is a Firewall page, only clients on private
-  networks (LAN, Tailscale) can use a rule, because the phone also has a public IPv6 address.
+- Port forwarding: TCP/UDP rules to devices on the LAN. Only clients on private networks (LAN, Tailscale) can use
+  a rule, because the phone also has a public IPv6 address; the Firewall page can narrow that further.
+- Settings, diagnostics, job progress, Firewall, DDNS, Battery guard (smart plug only), Network tools, Databases and
+  Documents, scheduled reboot, CPU governor, Web hosting (Caddy), Cloudflare Tunnel, Domains and request logs, Direct Share.
+- Deployments: web apps from Git or an uploaded .zip/.tar.gz, built and run in Alpine under `/srv/<name>`, with
+  pipelines, a deploy token (`/hooks/deploy/<name>`) and GitHub webhooks (`/hooks/github/<name>`).
 
 The rest of the app is listed with its plan in [MIGRATION.md](MIGRATION.md); menus not ported yet are hidden.
 

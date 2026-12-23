@@ -23,6 +23,7 @@ from .backups import Backups
 from .batteryguard import BatteryGuard
 from .databases import Databases
 from .ddns import Ddns
+from .deploys import Deploys, github_signature_valid, push_branch, token_matches
 from . import directshare
 from .directshare import DirectShare
 from .files import FileBrowser
@@ -128,8 +129,11 @@ class App:
         self.network = NetworkTools(config, modules.alpine, jobs, self.metrics)
         modules.extra_core.append(self.network.module)
         modules.core_switches["network"] = lambda on, body: self.network.enable(on)
+        self.deploys = Deploys(layout, modules, jobs, config)
+        modules.extra_specs.append(self.deploys.specs)
         self.hosting = Hosting(layout, config)
-        self.domains = Domains(layout, self.hosting, modules, lambda: self.firewall.rules, caddy_rules)
+        self.domains = Domains(layout, self.hosting, modules, lambda: self.firewall.rules, caddy_rules,
+                               lambda did: (self.deploys.get(did) or {}).get("port"))
         self.hosting.after_files = self.domains.apply
         modules.extra_core.append(self.hosting.modules)
         modules.extra_specs.append(self.hosting.specs)
@@ -373,7 +377,9 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             n = -1
         # A file upload streams its body to disk itself (files.py); everything else is read here.
-        streamed = self.command == "PUT" and path.startswith("/api/files/")
+        streamed = (self.command == "PUT" and path.startswith("/api/files/")) or (
+            self.command == "POST" and (re.fullmatch(r"/api/deploys/[^/]+/upload", path) is not None
+                                        or re.fullmatch(r"/hooks/deploy/[^/]+/artifact", path) is not None))
         if not streamed and (n < 0 or n > MAX_BODY):
             self.close_connection = True
             return self.error(413, "Request body is too large")
@@ -383,6 +389,8 @@ class Handler(BaseHTTPRequestHandler):
         if not app.firewall.allows("dashboard", self.client_address[0]):
             self.close_connection = True
             return self.error(403, "This address is blocked by the dashboard firewall")
+        if path.startswith("/hooks/"):
+            return self.hook(path, query)
         if path == "/api/direct-share" or path.startswith("/api/direct-share/"):
             return self.direct_share(path.removeprefix("/api/direct-share/"))
         if self.command == "GET" and path in ("/share", "/share/", "/share/app.js"):
@@ -463,7 +471,8 @@ class Handler(BaseHTTPRequestHandler):
         if method == "GET" and seg == ["status"]:
             return self.json(app.status())
         if method == "GET" and seg == ["overview"]:
-            return self.json({"status": app.status(), "modules": m.modules_json(), "deploys": [], "services": m.services_json()})
+            return self.json({"status": app.status(), "modules": m.modules_json(), "deploys": app.deploys.list_json(),
+                              "services": m.services_json()})
         if method == "GET" and seg == ["modules"]:
             if query.get("check") == ["1"]:
                 m.updates.maybe_check()
@@ -490,8 +499,25 @@ class Handler(BaseHTTPRequestHandler):
             return self.json({"ok": True, "ids": eligible})
         if method == "GET" and seg == ["services"]:
             return self.json(m.services_json())
-        if method == "GET" and seg == ["deploys"]:
-            return self.json([])
+        if seg[0] == "deploys":
+            rest = [x for x in seg[1:] if x]
+            if method == "POST" and len(rest) == 2 and rest[1] == "upload":
+                d = app.deploys.get(rest[0])
+                if d is None:
+                    return self.error(404, f"no deployment {rest[0]}")
+                if d["source"] != "upload":
+                    return self.error(409, f"{d['name']} deploys from Git")
+                bad = app.deploys.save_artifact(d["id"], self.rfile, self.content_length())
+                if bad:
+                    return self.json(bad[1], bad[0])
+                status, out = app.deploys.start(d["id"], query.get("wait") == ["1"])
+                return self.json(out, status)
+            try:
+                body = self.body_json() if method == "POST" else {}
+            except ValueError as e:
+                return self.error(400, str(e))
+            status, out = app.deploys.handle(method, rest, body, query)
+            return self.json(out, status)
         if method == "GET" and seg == ["job"]:
             return self.json(app.jobs.json())
         if method == "GET" and seg == ["settings"]:
@@ -615,6 +641,60 @@ class Handler(BaseHTTPRequestHandler):
             return self.json({"current": VERSION, "latest": None, "available": False, "platform": "linux",
                               "note": "Update Homedroid for Linux with pacman"})
         return self.error(404, "Not available on the Linux version of Homedroid yet")
+
+    def content_length(self) -> int:
+        try:
+            return int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            return -1
+
+    def hook(self, path: str, query: dict):
+        """POST /hooks/deploy/<id>[/artifact] with a deploy token, /hooks/github/<id> with a webhook signature: for CI,
+        without a dashboard session."""
+        deploys = self.app.deploys
+        seg = path.removeprefix("/hooks/").split("/")
+        if self.command != "POST" or len(seg) < 2:
+            return self.error(404, "not found")
+        d = deploys.get(seg[1])
+
+        def rejected(wait):
+            if wait:
+                return self.json({"error": f"Too many failed attempts. Try again in {wait} seconds.", "retryAfter": wait}, 429,
+                                 {"Retry-After": str(wait)})
+            return self.error(401, "Invalid or missing deploy token")
+        if seg[0] == "deploy" and (len(seg) == 2 or (len(seg) == 3 and seg[2] == "artifact")):
+            ok, wait = deploys.hook_allowed(self.client_address[0], d is not None and token_matches(self.bearer(), d.get("tokenHash", "")))
+            if not ok:
+                return rejected(wait)
+            if len(seg) == 3:
+                if d["source"] != "upload":
+                    return self.error(409, f"{d['name']} deploys from Git: use /hooks/deploy/{d['id']}")
+                bad = deploys.save_artifact(d["id"], self.rfile, self.content_length())
+                if bad:
+                    return self.json(bad[1], bad[0])
+            status, out = deploys.start(d["id"], query.get("wait") == ["1"])
+            return self.json(out, status)
+        if seg[0] == "github" and len(seg) == 2:
+            ok, wait = deploys.hook_allowed(self.client_address[0], d is not None and github_signature_valid(
+                d.get("webhookSecret", ""), self.body, self.headers.get("X-Hub-Signature-256")))
+            if not ok:
+                return rejected(wait)
+            event = self.headers.get("X-GitHub-Event")
+            if event == "ping":
+                return self.json({"ok": True, "pong": True})
+            if event != "push":
+                return self.json({"ok": True, "ignored": "only push events deploy"}, 202)
+            if d["source"] != "git":
+                return self.error(409, f"{d['name']} isn't deployed from Git")
+            try:
+                branch = push_branch(json.loads(self.body))
+            except ValueError:
+                branch = None
+            if branch != d["branch"]:
+                return self.json({"ok": True, "ignored": f"only pushes to {d['branch']} deploy"}, 202)
+            status, out = deploys.start(d["id"], False)
+            return self.json(out, status)
+        return self.error(404, "not found")
 
     def direct_share(self, action: str):
         """Public pairing endpoints, outside the logged-in API: only "create" needs the dashboard login."""
