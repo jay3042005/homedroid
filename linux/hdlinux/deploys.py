@@ -216,7 +216,9 @@ class Runs:
     def create(self, trigger: str, steps: list[dict]) -> dict:
         with self.lock:
             os.makedirs(self.dir, exist_ok=True)
-            now = int(time.time() * 1000)
+            ids = self._ids()
+            # Sortable by name: millisecond time (kept increasing), then a random suffix.
+            now = max(int(time.time() * 1000), int(ids[-1][:13]) + 1 if ids else 0)
             run = {"id": f"{now:013d}-{secrets.randbelow(0x10000):04x}", "trigger": trigger, "status": "queued", "started": now, "ms": 0,
                    "steps": [{"name": s["name"], "status": "pending", "ms": 0, "log": ""} for s in steps]}
             self._save(run)

@@ -88,7 +88,7 @@ class ServerTest(unittest.TestCase):
 
     def test_unknown_route_is_json_404(self):
         c = self.login()
-        status, _, data = self.req("GET", "/api/mail", headers=c)
+        status, _, data = self.req("GET", "/api/ipcam", headers=c)
         self.assertEqual(status, 404)
         self.assertIn("Linux", json.loads(data)["error"])
 
