@@ -68,6 +68,7 @@ def main() -> int:
     threading.Thread(target=root.start, name="root-features", daemon=True).start()
     app.backups.start_clock()
     app.forwards.start()
+    ports.web_client_ok = lambda addr: app.firewall.allows("web", addr)
 
     def stop(*_):
         threading.Thread(target=httpd.shutdown, daemon=True).start()

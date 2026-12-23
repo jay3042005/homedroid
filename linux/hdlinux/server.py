@@ -21,6 +21,7 @@ from . import VERSION, alpine, appauth, device, diagnostics, units
 from .features import Root
 from .backups import Backups
 from .files import FileBrowser
+from .firewall import Firewall
 from .modules import CORE, SIMPLE_CORE, Modules
 from .portforward import PortForwards
 from .terminal import Ssh, Terminals, WebSocket, accept_key, valid_key
@@ -110,10 +111,12 @@ class App:
         self.files = FileBrowser(modules)
         self.wol = WakeOnLan(os.path.join(layout.state, "wol.json"))
         self.backups = Backups(modules, os.path.join(layout.state, "backups.json"))
+        self.firewall = Firewall(os.path.join(layout.state, "firewall.json"))
         self.ssh = Ssh(layout, config)
         self.terminals = Terminals(layout, config, self.ssh)
         self.forwards = PortForwards(os.path.join(layout.state, "port-forwards.json"),
-                                     lambda: {a.port for a in modules.catalog if a.port} | {80, 53, 22, 443})
+                                     lambda: {a.port for a in modules.catalog if a.port} | {80, 53, 22, 443},
+                                     firewall_ok=lambda addr: self.firewall.allows("web", addr))
         node = config.get("nodeId")
         if not node:
             node = secrets.token_hex(8)
@@ -344,6 +347,9 @@ class Handler(BaseHTTPRequestHandler):
         self.body = b"" if streamed else (self.rfile.read(n) if n else b"")
         if streamed:
             self.close_connection = True  # an unread upload body must never be parsed as the next request
+        if not app.firewall.allows("dashboard", self.client_address[0]):
+            self.close_connection = True
+            return self.error(403, "This address is blocked by the dashboard firewall")
         if self.command in ("GET", "HEAD") and (path in ("/", "/index.html") or PAGE_PATHS.match(path)):
             return self.page()
         if self.command == "GET" and path == "/favicon.svg":
@@ -481,6 +487,13 @@ class Handler(BaseHTTPRequestHandler):
             return self.json(out, status)
         if method == "GET" and seg == ["terminal"]:
             return self.terminal(query)
+        if seg[0] == "firewall":
+            try:
+                body = self.body_json() if method == "POST" else {}
+            except ValueError as e:
+                return self.error(400, str(e))
+            status, out = app.firewall.handle(method, [x for x in seg[1:] if x], body, self.client_address[0])
+            return self.json(out, status)
         if seg[0] in ("ssh", "port-forwards"):
             try:
                 body = self.body_json() if method == "POST" else {}

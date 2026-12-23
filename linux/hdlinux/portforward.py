@@ -244,8 +244,10 @@ def own_addresses(ip_json: str) -> set[str]:
 class Forwarder:
     """One running rule: a TCP listener and/or a UDP relay with one upstream socket per client."""
 
-    def __init__(self, rule: Rule, bind_host: str, destinations, total: list, lock: threading.Lock):
+    def __init__(self, rule: Rule, bind_host: str, destinations, total: list, lock: threading.Lock,
+                 firewall_ok=lambda addr: True):
         self.rule, self.destinations, self.total, self.lock = rule, destinations, total, lock
+        self.firewall_ok = firewall_ok
         self.connections = 0
         self.bytes_up = 0
         self.bytes_down = 0
@@ -279,6 +281,10 @@ class Forwarder:
             raise
         return s
 
+    def _client_ok(self, addr: str) -> bool:
+        """Private networks only, then the Firewall page's web rules ("this phone only" rules skip those)."""
+        return client_allowed(addr, self.rule.bind) and (self.rule.bind == "localhost" or self.firewall_ok(addr))
+
     def _count(self, d: int) -> bool:
         with self.lock:
             if d > 0 and (self.connections >= MAX_PER_RULE or self.total[0] >= MAX_TOTAL):
@@ -307,7 +313,7 @@ class Forwarder:
                     return
                 time.sleep(0.2)
                 continue
-            if not client_allowed(addr[0], self.rule.bind) or not self._count(1):
+            if not self._client_ok(addr[0]) or not self._count(1):
                 client.close()
                 continue
             threading.Thread(target=self._serve, args=(client,), daemon=True).start()
@@ -393,7 +399,7 @@ class Forwarder:
                 break
             s = sessions.get(addr)
             if s is None:
-                if not client_allowed(addr[0], self.rule.bind) or len(sessions) >= MAX_UDP_SESSIONS:
+                if not self._client_ok(addr[0]) or len(sessions) >= MAX_UDP_SESSIONS:
                     continue
                 dests = self.destinations(self.rule.host)
                 if not dests or not self._count(1):
@@ -441,8 +447,8 @@ class Forwarder:
 class PortForwards:
     """Rules in port-forwards.json, a Forwarder per enabled rule, rules that failed to open retried every 30 s."""
 
-    def __init__(self, path: str, reserved=lambda: set(), ip_json=_ip_json):
-        self.path, self.reserved, self.ip_json = path, reserved, ip_json
+    def __init__(self, path: str, reserved=lambda: set(), ip_json=_ip_json, firewall_ok=lambda addr: True):
+        self.path, self.reserved, self.ip_json, self.firewall_ok = path, reserved, ip_json, firewall_ok
         try:
             with open(path) as fh:
                 self.rules = load(fh.read())
@@ -489,7 +495,8 @@ class PortForwards:
 
     def _launch(self, rule: Rule):
         try:
-            self.running[rule.id] = Forwarder(rule, self._bind_host(rule), self.destinations, self.total, self.count_lock)
+            self.running[rule.id] = Forwarder(rule, self._bind_host(rule), self.destinations, self.total, self.count_lock,
+                                              self.firewall_ok)
             self.errors.pop(rule.id, None)
         except OSError as e:
             self.errors[rule.id] = (f"Port {rule.listenPort} is already in use" if getattr(e, "errno", 0) == 98

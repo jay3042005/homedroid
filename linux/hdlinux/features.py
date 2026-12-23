@@ -886,8 +886,8 @@ def _pipe(a: socket.socket, b: socket.socket) -> None:
 class TcpRelay:
     """Accepts on [sock] and pipes each private client to 127.0.0.1:[target()]."""
 
-    def __init__(self, sock: socket.socket, target):
-        self.sock, self.target, self.closed = sock, target, False
+    def __init__(self, sock: socket.socket, target, client_ok=lambda addr: True):
+        self.sock, self.target, self.closed, self.client_ok = sock, target, False, client_ok
         threading.Thread(target=self._accept, name=f"relay-{sock.getsockname()[1]}", daemon=True).start()
 
     def _accept(self):
@@ -896,7 +896,7 @@ class TcpRelay:
                 client, addr = self.sock.accept()
             except OSError:
                 return
-            if not private_source(addr[0]):
+            if not private_source(addr[0]) or not self.client_ok(addr[0]):
                 client.close()
                 continue
             threading.Thread(target=self._serve, args=(client,), daemon=True).start()
@@ -995,6 +995,7 @@ class Ports(Feature):
         self.log, self.dashboard_port, self.adguard_on, self.root = log, dashboard_port, adguard_on, root
         self.http_port, self.dns_port, self.dns_target = http_port, dns_port, dns_target
         self.addresses = addresses or self._addresses
+        self.web_client_ok = lambda addr: True  # the Firewall page's "web" rules, set by homedroidd
         self.http = None
         self.dns: dict[str, list] = {}
         self.shown = ([], [])
@@ -1039,7 +1040,7 @@ class Ports(Feature):
                             sock = _listen("tcp", "::", self.http_port)
                         except OSError:
                             sock = _listen("tcp", "0.0.0.0", self.http_port)
-                        self.http = TcpRelay(sock, self.web_target)
+                        self.http = TcpRelay(sock, self.web_target, lambda a: self.web_client_ok(a))
                     except OSError as e:
                         errors.append(f"port {self.http_port}: {e.strerror or e}")
             else:

@@ -58,7 +58,7 @@ API calls and the Kotlin sources, plus the measured notes in the handoff from th
 | Port forwarding | PortForwarder | port | done |
 | Databases, Documents | Databases (SQLite) | port (Python's sqlite3) | later |
 | Dynamic DNS | Ddns | port | later |
-| Firewall (who may open the dashboard) | Firewall | port | later |
+| Firewall (who may open the dashboard) | Firewall | port | done (web rules: port 80 and port forwarding until web hosting is ported) |
 | Domains, request logs | Domains + Caddy | port with Web hosting | later |
 | Deployments, pipelines, hooks | Deploys, DeployApi | port | later |
 | Mail (Stalwart setup) | Mail | port | later |
