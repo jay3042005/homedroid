@@ -12552,7 +12552,7 @@ function setPlatform(platform) {
   if (!style) { style = document.createElement('style'); style.id = 'platformStyle'; document.head.append(style); }
   const keep = LINUX_TABS.map(t => `a[data-tab="${t}"]`).join(', ');
   style.textContent = linux ? `html[data-platform="linux"] .nav a[data-tab]${LINUX_TABS.map(t => `:not([data-tab="${t}"])`).join('')},
-html[data-platform="linux"] .ng:not(:has(${keep})), html[data-platform="linux"] #directShareLink, html[data-platform="linux"] [data-nodewrap],
+html[data-platform="linux"] .ng:not(:has(${keep})), html[data-platform="linux"] [data-nodewrap],
 html[data-platform="linux"] select[name="control"] option[value="root"] { display: none !important; }` : '';
   const idle = $('#termBox .term-idle');
   if (linux && idle) idle.textContent = linuxText().termIdle;

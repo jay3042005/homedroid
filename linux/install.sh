@@ -22,7 +22,7 @@ install -m 755 "$HERE/homedroidd" "$DEST/usr/bin/homedroidd"
 install -m 644 "$HERE/systemd/homedroid.service" "$DEST/usr/lib/systemd/system/homedroid.service"
 install -m 644 "$HERE/systemd/homedroid.slice" "$DEST/usr/lib/systemd/system/homedroid.slice"
 
-for f in dashboard.html favicon.svg apps.json resources.json media-stack.sh audiobookshelf-bootstrap.cjs; do
+for f in dashboard.html favicon.svg apps.json resources.json media-stack.sh audiobookshelf-bootstrap.cjs direct-share.html direct-share.js; do
     install -m 644 "$ASSETS/$f" "$DEST/usr/share/homedroid/assets/$f"
 done
 install -m 644 "$ASSETS"/vendor/* "$DEST/usr/share/homedroid/assets/vendor/"

@@ -23,6 +23,8 @@ from .backups import Backups
 from .batteryguard import BatteryGuard
 from .databases import Databases
 from .ddns import Ddns
+from . import directshare
+from .directshare import DirectShare
 from .files import FileBrowser
 from .hosting import Hosting
 from .network import NetworkTools
@@ -117,6 +119,7 @@ class App:
         self.wol = WakeOnLan(os.path.join(layout.state, "wol.json"))
         self.backups = Backups(modules, os.path.join(layout.state, "backups.json"))
         self.firewall = Firewall(os.path.join(layout.state, "firewall.json"))
+        self.direct_share = DirectShare()
         self.ddns = Ddns(os.path.join(layout.state, "ddns.json"), jobs.line)
         self.battery_guard = BatteryGuard(config, device.battery, jobs.line)
         modules.core_hooks["battery"] = self.battery_guard.set_enabled
@@ -381,6 +384,16 @@ class Handler(BaseHTTPRequestHandler):
         if not app.firewall.allows("dashboard", self.client_address[0]):
             self.close_connection = True
             return self.error(403, "This address is blocked by the dashboard firewall")
+        if path == "/api/direct-share" or path.startswith("/api/direct-share/"):
+            return self.direct_share(path.removeprefix("/api/direct-share/"))
+        if self.command == "GET" and path in ("/share", "/share/", "/share/app.js"):
+            name, ctype = (("direct-share.js", "text/javascript; charset=utf-8") if path.endswith(".js")
+                           else ("direct-share.html", "text/html; charset=utf-8"))
+            try:
+                with open(app.layout.asset(name), "rb") as f:
+                    return self.send(200, f.read(), ctype, directshare.PAGE_HEADERS)
+            except OSError:
+                return self.error(404, "not found")
         if self.command in ("GET", "HEAD") and (path in ("/", "/index.html") or PAGE_PATHS.match(path)):
             return self.page()
         if self.command == "GET" and path == "/favicon.svg":
@@ -596,6 +609,33 @@ class Handler(BaseHTTPRequestHandler):
             return self.json({"current": VERSION, "latest": None, "available": False, "platform": "linux",
                               "note": "Update Homedroid for Linux with pacman"})
         return self.error(404, "Not available on the Linux version of Homedroid yet")
+
+    def direct_share(self, action: str):
+        """Public pairing endpoints, outside the logged-in API: only "create" needs the dashboard login."""
+        no_store = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
+        if self.command != "POST" or action not in directshare.ACTIONS:
+            return self.json({"error": "No such share endpoint"}, 404, no_store)
+        if not self.browser_allowed():
+            return self.json({"error": "Use the share page from its own address"}, 403, no_store)
+        ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+        if urlsplit(self.path).query or not 2 <= len(self.body) <= directshare.MAX_REQUEST or ctype != "application/json":
+            return self.json({"error": "Expected a small JSON share request"}, 400, no_store)
+        scope = None
+        if action in directshare.LOBBY_ACTIONS:
+            scope = directshare.scope(self.client_address[0], self.headers, directshare.lan_networks())
+            if scope is None:
+                return self.json({"error": "The device list is available on the local network"}, 403, no_store)
+        if action == "create" and not self.app.auth.valid(self.cookie()):
+            return self.json({"error": "log in first"}, 401, no_store)
+        try:
+            body = json.loads(self.body)
+            if not isinstance(body, dict):
+                raise ValueError
+            return self.json(self.app.direct_share.handle(action, body, scope), 200, no_store)
+        except directshare.Problem as e:
+            return self.json({"error": str(e)}, e.status, no_store)
+        except ValueError:
+            return self.json({"error": "Invalid share JSON"}, 400, no_store)
 
     def terminal(self, query: dict):
         key = self.headers.get("Sec-WebSocket-Key")

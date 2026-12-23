@@ -65,7 +65,7 @@ API calls and the Kotlin sources, plus the measured notes in the handoff from th
 | Cluster | Cluster | port | later |
 | MCP | Mcp | port | later |
 | Desktop & MacroPads | DesktopLink, MacroPads | port | later |
-| Direct Share (`/share/`) | DirectShare | port | later |
+| Direct Share (`/share/`) | DirectShare | port | done |
 | App update | Updater (APK) | Linux equivalent: `git pull` + `makepkg`; the page shows the version | done (version only) |
 | Wi-Fi repeater | Android Wi-Fi Direct | hide: Android only | hidden |
 
