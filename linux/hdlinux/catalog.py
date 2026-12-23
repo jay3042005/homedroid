@@ -53,6 +53,13 @@ class App:
     notice_pattern: str | None = None
     notice_text: str | None = None
     notice_fields: list[NoticeField] = field(default_factory=list)
+    # The "update" object: how updates are detected (see updates.py).
+    update_packages: list[str] = field(default_factory=list)
+    update_file: str | None = None
+    update_target: str | None = None
+    update_source: str | None = None
+    update_package: str | None = None
+    update_venv: str | None = None
 
     @property
     def service_names(self) -> list[str]:
@@ -119,6 +126,12 @@ def parse(text: str) -> list[App]:
             connection_file=(o.get("connection") or {}).get("passwordFile"),
             notice_pattern=(o.get("notice") or {}).get("pattern") or None,
             notice_text=(o.get("notice") or {}).get("text"),
+            update_packages=_strings(update.get("packages")),
+            update_file=update.get("file") or None,
+            update_target=update.get("target") or None,
+            update_source=update.get("source") or None,
+            update_package=update.get("package") or None,
+            update_venv=update.get("venv") or None,
             notice_fields=[NoticeField(k, v["file"], v.get("pattern") or None)
                            for k, v in sorted(((o.get("notice") or {}).get("fields") or {}).items())],
         ))

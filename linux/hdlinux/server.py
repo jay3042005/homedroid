@@ -291,7 +291,29 @@ class Handler(BaseHTTPRequestHandler):
         if method == "GET" and seg == ["overview"]:
             return self.json({"status": app.status(), "modules": m.modules_json(), "deploys": [], "services": m.services_json()})
         if method == "GET" and seg == ["modules"]:
+            if query.get("check") == ["1"]:
+                m.updates.maybe_check()
             return self.json(m.modules_json())
+        if method == "POST" and seg == ["modules", "check-updates"]:
+            if app.jobs.running:
+                return self.error(409, "another install is running")
+            m.updates.check_async()
+            return self.json(m.modules_json())
+        if method == "POST" and seg == ["modules", "update-all"]:
+            try:
+                body = self.body_json()
+            except ValueError as e:
+                return self.error(400, str(e))
+            if app.jobs.running:
+                return self.error(409, "another install is running")
+            ids = body.get("ids")
+            wanted = {str(i) for i in ids if str(i)} if isinstance(ids, list) and ids else None
+            eligible = [a.id for a in m.installed() if m.updates.status(a)["status"] == "outdated" and (wanted is None or a.id in wanted)]
+            if not eligible:
+                return self.error(409, "No apps have updates available")
+            if not app.jobs.start("Updating all modules", lambda: m.update_all(set(eligible))):
+                return self.error(409, "another install is running")
+            return self.json({"ok": True, "ids": eligible})
         if method == "GET" and seg == ["services"]:
             return self.json(m.services_json())
         if method == "GET" and seg == ["deploys"]:

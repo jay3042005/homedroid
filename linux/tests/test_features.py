@@ -126,6 +126,22 @@ class ZramTest(unittest.TestCase):
                 f.z_settings(bad, {})
 
 
+class ZramManagedTest(unittest.TestCase):
+    def test_zram_generator_is_left_alone(self):
+        with tempfile.TemporaryDirectory() as root:
+            os.makedirs(os.path.join(root, "etc/systemd"))
+            open(os.path.join(root, "etc/systemd/zram-generator.conf"), "w").close()
+            os.makedirs(os.path.join(root, "sys/block/zram0"))
+            with open(os.path.join(root, "sys/block/zram0/disksize"), "w") as fh:
+                fh.write("2900000000\n")
+            z = f.Zram(f.Store(os.path.join(root, "s.json")), root=root)
+            o = z.apply({"sizeMb": 1024})
+            self.assertEqual(o.code, "unsupported")
+            with open(os.path.join(root, "sys/block/zram0/disksize")) as fh:
+                self.assertEqual(fh.read().strip(), "2900000000")
+            self.assertTrue(z.status({})["managedBy"].endswith("zram-generator.conf"))
+
+
 class FakeConfig(dict):
     def set(self, k, v):
         self[k] = v

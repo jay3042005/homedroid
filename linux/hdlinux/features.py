@@ -99,6 +99,7 @@ class Feature:
 
 CC_MIN_MA, CC_MAX_MA, CC_DEFAULT_MA = 100, 6000, 1000
 CC_RECHECK_S = 300
+CC_NONE = "This phone has no charge current control that Homedroid may use: charging is managed by the system"
 UNLIMITED_U32 = 4294967295
 # The same controls the app probes: MediaTek downstream kernels (the C65's Helio G85 included) first.
 CC_CONTROLS = [
@@ -185,7 +186,7 @@ class ChargeCurrent(Feature):
         if self.found is None:
             self.scan()
         if self.found is None:
-            return unsupported("No charge current control was found on this phone")
+            return unsupported(CC_NONE)
         path, fmt, before = self.found
         prev = self.store.get(self.id) or {}
         if "value" not in prev:
@@ -250,7 +251,7 @@ class ChargeCurrent(Feature):
         if name != "scan":
             return None
         self.scan()
-        return OK if self.found else unsupported("No charge current control was found on this phone")
+        return OK if self.found else unsupported(CC_NONE)
 
     def stop(self):
         if self.timer:
@@ -689,7 +690,21 @@ class Zram(Feature):
                     return failed(out)
         return OK
 
+    def managed_by(self) -> str | None:
+        """zram that the system sets up (zram-generator) is left alone; this card then only shows it."""
+        for f in ("/etc/systemd/zram-generator.conf", "/usr/lib/systemd/zram-generator.conf",
+                  "/run/systemd/zram-generator.conf"):
+            if os.path.exists(self.p(f)):
+                return f
+        if glob.glob(self.p("/etc/systemd/zram-generator.conf.d/*.conf")):
+            return "/etc/systemd/zram-generator.conf.d"
+        return None
+
     def apply(self, settings):
+        managed = self.managed_by()
+        if managed:
+            self.scan()
+            return unsupported(f"zram is set up by zram-generator on this phone ({managed}); change it there")
         s = z_lenient(settings)
         scan = self.scan()
         if not scan["present"]:
@@ -714,7 +729,7 @@ class Zram(Feature):
 
     def revert(self, settings):
         prev = self.store.get(self.id)
-        if not prev:
+        if not prev or self.managed_by():
             return OK
         scan = self.scan()
         if scan["present"]:
@@ -740,6 +755,7 @@ class Zram(Feature):
             "memTotalMb": s["memTotalKb"] // 1024 if s and s["memTotalKb"] else None,
             "memAvailableMb": s["memAvailableKb"] // 1024 if s and s["memAvailableKb"] else None,
             "scanned": int(self.scanned),
+            "managedBy": self.managed_by(),
         }
 
     def action(self, name, body, settings):

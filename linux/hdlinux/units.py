@@ -15,6 +15,7 @@ from .layout import Layout
 
 UNIT_PREFIX = "homedroid-mod-"
 HOMEDROIDD = "/usr/bin/homedroidd"
+SLICE = "homedroid.slice"
 
 # Alpine.BASE_ENV in the app.
 BASE_ENV = {
@@ -139,6 +140,7 @@ def _unit_head(app: App, service: str) -> list[str]:
         "StartLimitIntervalSec=0",
         "",
         "[Service]",
+        f"Slice={SLICE}",
     ]
 
 

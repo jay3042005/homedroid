@@ -20,6 +20,7 @@ install -d "$DEST/usr/lib/homedroid/hdlinux" "$DEST/usr/bin" "$DEST/usr/lib/syst
 install -m 644 "$HERE"/hdlinux/*.py "$DEST/usr/lib/homedroid/hdlinux/"
 install -m 755 "$HERE/homedroidd" "$DEST/usr/bin/homedroidd"
 install -m 644 "$HERE/systemd/homedroid.service" "$DEST/usr/lib/systemd/system/homedroid.service"
+install -m 644 "$HERE/systemd/homedroid.slice" "$DEST/usr/lib/systemd/system/homedroid.slice"
 
 for f in dashboard.html favicon.svg apps.json resources.json media-stack.sh audiobookshelf-bootstrap.cjs; do
     install -m 644 "$ASSETS/$f" "$DEST/usr/share/homedroid/assets/$f"

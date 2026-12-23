@@ -14,7 +14,7 @@ import subprocess
 import threading
 import time
 
-from . import catalog, logins, startorder, units
+from . import catalog, logins, startorder, units, updates
 from .alpine import Alpine, registry_arch
 from .layout import Layout
 
@@ -215,6 +215,7 @@ class Modules:
         except (OSError, ValueError):
             self.resources = {}
         self.arch = registry_arch()
+        self.updates = updates.Updates(self)
         self.holds: dict[str, set[str]] = {}
         # Log notices, read from the journal at most every LOG_NOTICE_S per module (the list is polled every 5 s).
         self.log_notices: dict[str, tuple[float, str | None]] = {}
@@ -445,6 +446,7 @@ class Modules:
                 self.jobs.line(line.rstrip("\n"))
             if p.wait() != 0:
                 raise RuntimeError(f"Could not pull {ref}")
+        self.updates.write_image_meta(app)
 
     def install(self, app: catalog.App) -> str | None:
         if not app.supports(self.arch):
@@ -473,9 +475,27 @@ class Modules:
             if rc != 0:
                 return f"install script exited with {rc}"
         names = [s.name for s in self.specs(app)]
+        self.updates.invalidate(app.id)
         self.reconcile()
         systemctl("restart", "--no-block", *names)
+        if app.update_kind in updates.ONLINE_KINDS:
+            self.updates.check_async()
         return None
+
+    def update_all(self, ids: set[str] | None = None) -> str | None:
+        """Updates every installed app that is outdated (or the chosen ones), one by one, past failures."""
+        todo = [a for a in self.installed() if self.updates.status(a)["status"] == updates.OUTDATED and (ids is None or a.id in ids)]
+        if not todo:
+            self.jobs.line("Every module is up to date")
+            return None
+        done, failed = [], []
+        for a in todo:
+            try:
+                err = self.update(a)
+            except Exception as e:
+                err = str(e) or type(e).__name__
+            (failed.append((a.name, err)) if err else done.append(a.name))
+        return updates.batch_summary(len(todo), done, failed)
 
     def remove(self, app: catalog.App, delete_data: bool) -> str | None:
         self.jobs.line(f"==> Removing {app.name}")
@@ -604,8 +624,7 @@ class Modules:
             if not app.supports(self.arch):
                 o["unavailable"] = f"Not available for {self.arch}"
             if inst:
-                o["update"] = {"status": "unknown", "installedVersion": None, "availableVersion": None, "error": None,
-                               "checkedAt": int(time.time())}
+                o["update"] = self.updates.status(app)
                 ss = [states.get(n, (None, 0)) for n in all_specs.get(app.id, [])]
                 o["state"] = aggregate([s for s, _ in ss])
                 o["restarts"] = sum(r for _, r in ss)
@@ -625,7 +644,7 @@ class Modules:
             if app.id in self.resources:
                 o["resources"] = self.resources[app.id]
             apps.append(o)
-        return {"core": self._core_json(), "apps": apps, "job": self.jobs.json(), "updateChecking": False,
+        return {"core": self._core_json(), "apps": apps, "job": self.jobs.json(), "updateChecking": self.updates.checking,
                 "alpineMigration": {"pending": False, "from": None, "to": None, "apkApps": [], "jumps": []}}
 
     def services_json(self) -> list[dict]:

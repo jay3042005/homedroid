@@ -1,0 +1,11 @@
+[Unit]
+Description=Homedroid modules
+Documentation=https://github.com/jay3042005/homedroid/tree/arch-linux-c65/linux
+Before=slices.target
+
+[Slice]
+# The phone is also someone's phone: its own interface wins over the modules for CPU and disk, and the
+# modules together start to be reclaimed before they crowd out the rest of the memory.
+CPUWeight=20
+IOWeight=20
+MemoryHigh=70%

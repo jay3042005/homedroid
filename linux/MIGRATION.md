@@ -20,7 +20,8 @@ API calls and the Kotlin sources, plus the measured notes in the handoff from th
 | Start order (`after`, Start order dialog) | StartOrderCore | port (each unit waits for the ports it starts after) | done |
 | Container modules | own OCI puller + proot | Linux equivalent: podman (`fuse-overlayfs` on the C65) | done, untested on the phone |
 | Jellyfin hardware encoding | ffmpeg shim to MediaCodec | port: real V4L2 encoder if there is one, else fast software x264 | done |
-| Update check, Update all, job progress | AppUpdates, Jobs progress | port | next |
+| Update check, Update all | AppUpdates | port (same five drivers; image versions recorded at pull) | done |
+| Job progress bar | Jobs progress | port | later |
 | First-run login for Audiobookshelf (`setup-login`) | AppAuth | port | later |
 | "Finish setup" notice (`dismiss-setup-notice`) | SetupNoticeCore | port | later |
 | Minecraft server settings, versions, plugins | MinecraftCore, MinecraftPaper | port | later |
@@ -75,8 +76,8 @@ API calls and the Kotlin sources, plus the measured notes in the handoff from th
 | Standard ports 80, 443, 53 | iptables nat | port without NAT: homedroidd relays the ports itself | done |
 | Thermal guard | battery temperature | port | done, untested on the phone |
 | Wi-Fi watchdog | `cmd wifi` | port (nmcli, iwctl or ip link) | done, test with the owner present |
-| Charge current limit | MediaTek sysfs | keep for other phones; on the C65 charging belongs to charge-guard | done; C65 shows "managed by the system" next |
-| zram | /sys/block/zram0 | keep for other phones; leave zram-generator's zram alone | done; zram-generator check next |
+| Charge current limit | MediaTek sysfs | keep for other phones; on the C65 charging belongs to charge-guard | done; says "managed by the system" when there's no control |
+| zram | /sys/block/zram0 | keep for other phones; leave zram-generator's zram alone | done; only shows zram when zram-generator owns it |
 | Keep alive | Android doze, wake locks | Linux equivalent: an opt-in keep-awake file the phone's sleep script checks | later (the phone's side isn't made yet) |
 | Disks (USB drives) | mount through su | port | later |
 | CPU governor | sysfs | port, opt-in, careful with the phone's smoothness | later |
@@ -96,6 +97,6 @@ API calls and the Kotlin sources, plus the measured notes in the handoff from th
 | 5.5 start order | done |
 | 5.6 ports 80 and 53 | done |
 | 5.7 server sleeps with the phone | later: needs the phone's sleep script to check a file |
-| 5.8 keep the phone smooth (slice, CPU weight, memory limits) | next |
-| 5.9 smaller points | next |
+| 5.8 keep the phone smooth | done: every module in `homedroid.slice` (CPU and disk weight 20, memory soft limit 70%), installs at weight 10 and nice 10; per-module limits later |
+| 5.9 smaller points | done: zram-generator, charge control message, update checks; Wi-Fi watchdog still to test with you |
 | 10 security hardening per unit | later, module by module, tested on the phone |
