@@ -37,7 +37,7 @@ API calls and the Kotlin sources, plus the measured notes in the handoff from th
 | Cloudflare Tunnel | bundled cloudflared | Linux equivalent: Arch's cloudflared | later |
 | AI (chat, OpenAI-compatible API, routines, briefs) | llama.cpp for Android, cloud providers | port (CPU llama.cpp, providers as is) | later |
 | Wake on LAN | magic packet | port | done |
-| Battery guard (smart plug) | battery level + HTTP plug | port, smart plug only: charging stays with the phone's own charge-guard | later |
+| Battery guard (smart plug) | battery level + HTTP plug | port, smart plug only: charging stays with the phone's own charge-guard | done |
 | Network tools (discovery, DNS, scans, speed test) | NetworkTools | port | later |
 | IPCam | Android camera, MediaCodec | hide: the C65's camera has no Linux driver path for this yet | hidden |
 | IR blaster | Android ConsumerIrManager | hide for good: no IR support in Linux on this phone | hidden |

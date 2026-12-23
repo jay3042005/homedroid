@@ -20,6 +20,7 @@ from urllib.parse import urlsplit, parse_qs
 from . import VERSION, alpine, appauth, device, diagnostics, units
 from .features import Root
 from .backups import Backups
+from .batteryguard import BatteryGuard
 from .ddns import Ddns
 from .files import FileBrowser
 from .firewall import Firewall
@@ -114,6 +115,8 @@ class App:
         self.backups = Backups(modules, os.path.join(layout.state, "backups.json"))
         self.firewall = Firewall(os.path.join(layout.state, "firewall.json"))
         self.ddns = Ddns(os.path.join(layout.state, "ddns.json"), jobs.line)
+        self.battery_guard = BatteryGuard(config, device.battery, jobs.line)
+        modules.core_hooks["battery"] = self.battery_guard.set_enabled
         self.ssh = Ssh(layout, config)
         self.terminals = Terminals(layout, config, self.ssh)
         self.forwards = PortForwards(os.path.join(layout.state, "port-forwards.json"),
@@ -489,6 +492,13 @@ class Handler(BaseHTTPRequestHandler):
             return self.json(out, status)
         if method == "GET" and seg == ["terminal"]:
             return self.terminal(query)
+        if seg[0] == "battery-guard":
+            try:
+                body = self.body_json() if method == "POST" else {}
+            except ValueError as e:
+                return self.error(400, str(e))
+            status, out = app.battery_guard.handle(method, [x for x in seg[1:] if x], body)
+            return self.json(out, status)
         if seg[0] == "ddns":
             try:
                 body = self.body_json() if method == "POST" else {}

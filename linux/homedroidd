@@ -69,6 +69,7 @@ def main() -> int:
     app.backups.start_clock()
     app.forwards.start()
     app.ddns.start()
+    app.battery_guard.start()
     ports.web_client_ok = lambda addr: app.firewall.allows("web", addr)
 
     def stop(*_):
