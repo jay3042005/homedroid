@@ -78,7 +78,7 @@ API calls and the Kotlin sources, plus the measured notes in the handoff from th
 | Wi-Fi watchdog | `cmd wifi` | port (nmcli, iwctl or ip link) | done, test with the owner present |
 | Charge current limit | MediaTek sysfs | keep for other phones; on the C65 charging belongs to charge-guard | done; says "managed by the system" when there's no control |
 | zram | /sys/block/zram0 | keep for other phones; leave zram-generator's zram alone | done; only shows zram when zram-generator owns it |
-| Keep alive | Android doze, wake locks | Linux equivalent: an opt-in keep-awake file the phone's sleep script checks | later (the phone's side isn't made yet) |
+| Keep alive | Android doze, wake locks | Linux equivalent: a logind sleep inhibitor and a keep-awake file the phone's sleep script can check | done on Homedroid's side (`/run/homedroid/keep-awake` while the server runs; `"keepAwake": false` in config.json turns both off); the phone's own sleep script still has to check the file |
 | Disks (USB drives) | mount through su | port | done (USB partitions only, mounted at /media/homedroid/<uuid>, shown in Files and Backups; ext4, f2fs, btrfs, xfs, vfat, exFAT and NTFS) |
 | CPU governor | sysfs | port, opt-in, careful with the phone's smoothness | done (off until turned on in Root) |
 | Reboot | `reboot` | port (systemctl reboot, asks first) | done (scheduled, off until turned on in Root) |
@@ -96,7 +96,7 @@ API calls and the Kotlin sources, plus the measured notes in the handoff from th
 | 5.4 container packaging | done: `fuse-overlayfs` optional dependency, clear message, `--cgroups=split` |
 | 5.5 start order | done |
 | 5.6 ports 80 and 53 | done |
-| 5.7 server sleeps with the phone | later: needs the phone's sleep script to check a file |
+| 5.7 server sleeps with the phone | Homedroid's side done (sleep inhibitor and `/run/homedroid/keep-awake`); the phone's sleep script has to check the file |
 | 5.8 keep the phone smooth | done: every module in `homedroid.slice` (CPU and disk weight 20, memory soft limit 70%), installs at weight 10 and nice 10; per-module limits later |
 | 5.9 smaller points | done: zram-generator, charge control message, update checks; Wi-Fi watchdog still to test with you |
 | 10 security hardening per unit | later, module by module, tested on the phone |

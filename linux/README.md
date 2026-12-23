@@ -94,6 +94,9 @@ unticked); switching the card off closes the ports.
 - USB drives (Root page, Disks): mounted at `/media/homedroid/<uuid>`, for module libraries, Files and Backups.
 - Tailscale settings: login, device name, auth key, Headscale, exit node, subnet routes, tags, Serve and Funnel.
   Saving changes only those settings (`tailscale set`); nothing you set by hand on the phone is reset.
+- Keeping the phone awake while the server runs, like the app's wake lock: a systemd-logind sleep inhibitor and the
+  file `/run/homedroid/keep-awake` for the phone's own sleep script to check. Set `"keepAwake": false` in
+  `/var/lib/homedroid/config.json` to let the phone sleep.
 
 The rest of the app is listed with its plan in [MIGRATION.md](MIGRATION.md); menus not ported yet are hidden.
 
