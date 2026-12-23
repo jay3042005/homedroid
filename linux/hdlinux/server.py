@@ -23,6 +23,7 @@ from .backups import Backups
 from .batteryguard import BatteryGuard
 from .databases import Databases
 from .ddns import Ddns
+from .mail import Mail
 from .deploys import Deploys, github_signature_valid, push_branch, token_matches
 from . import directshare
 from .directshare import DirectShare
@@ -130,6 +131,7 @@ class App:
         modules.extra_core.append(self.network.module)
         modules.core_switches["network"] = lambda on, body: self.network.enable(on)
         self.deploys = Deploys(layout, modules, jobs, config)
+        self.mail = Mail(modules, jobs)
         modules.extra_specs.append(self.deploys.specs)
         self.hosting = Hosting(layout, config)
         self.domains = Domains(layout, self.hosting, modules, lambda: self.firewall.rules, caddy_rules,
@@ -499,6 +501,13 @@ class Handler(BaseHTTPRequestHandler):
             return self.json({"ok": True, "ids": eligible})
         if method == "GET" and seg == ["services"]:
             return self.json(m.services_json())
+        if seg[0] == "mail":
+            try:
+                body = self.body_json() if method in ("POST", "DELETE") else {}
+            except ValueError as e:
+                return self.error(400, str(e))
+            status, out = app.mail.handle(method, [x for x in seg[1:] if x], body, query)
+            return self.json(out, status)
         if seg[0] == "deploys":
             rest = [x for x in seg[1:] if x]
             if method == "POST" and len(rest) == 2 and rest[1] == "upload":

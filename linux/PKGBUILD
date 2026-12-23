@@ -16,6 +16,9 @@ optdepends=(
   'iwd: Wi-Fi watchdog restarts Wi-Fi through iwctl when NetworkManager is absent'
   'openssh: the SSH & SFTP built-in module'
   'tailscale: the Tailscale built-in module'
+  'caddy: Web hosting and Domains'
+  'cloudflared: Cloudflare Tunnel'
+  'openssl: the Mail page reads the mail certificate with it'
 )
 backup=('etc/homedroid.conf')
 source=("homedroid::git+https://github.com/jay3042005/homedroid.git#branch=arch-linux-c65")

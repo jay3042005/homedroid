@@ -61,7 +61,7 @@ API calls and the Kotlin sources, plus the measured notes in the handoff from th
 | Firewall (who may open the dashboard) | Firewall | port | done (web rules: Caddy, port 80 and port forwarding) |
 | Domains, request logs | Domains + Caddy | port with Web hosting | done (needs Caddy 2.7 or newer, as Arch ships) |
 | Deployments, pipelines, hooks | Deploys, DeployApi | port | done (Git or uploaded archive, built and run in Alpine; deploy token and GitHub webhook hooks; load balancing and roll-out to other phones wait for the cluster; static sites are served by busybox httpd in Alpine instead of Caddy) |
-| Mail (Stalwart setup) | Mail | port | later |
+| Mail (Stalwart setup) | Mail | port | done (setup wizard, DNS records, checks, accounts, certificate; same ports as on Android) |
 | Cluster | Cluster | port | later |
 | MCP | Mcp | port | later |
 | Desktop & MacroPads | DesktopLink, MacroPads | port | later |
