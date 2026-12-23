@@ -33,8 +33,8 @@ API calls and the Kotlin sources, plus the measured notes in the handoff from th
 |---|---|---|---|
 | SSH & SFTP | own Go sshd | Linux equivalent: OpenSSH (`sshd.service`), keys only | done (switch) |
 | Tailscale | bundled tailscaled | Linux equivalent: Arch's tailscale, `--netfilter-mode=off` on the C65 | done (switch); settings later |
-| Web hosting | bundled Caddy on 8080 | Linux equivalent: Arch's caddy, config written by homedroidd | later |
-| Cloudflare Tunnel | bundled cloudflared | Linux equivalent: Arch's cloudflared | later |
+| Web hosting | bundled Caddy on 8080 | Linux equivalent: Arch's caddy, config written by homedroidd | done (pacman -S caddy; sites in /srv/homedroid/www) |
+| Cloudflare Tunnel | bundled cloudflared | Linux equivalent: Arch's cloudflared | done (pacman -S cloudflared) |
 | AI (chat, OpenAI-compatible API, routines, briefs) | llama.cpp for Android, cloud providers | port (CPU llama.cpp, providers as is) | later |
 | Wake on LAN | magic packet | port | done |
 | Battery guard (smart plug) | battery level + HTTP plug | port, smart plug only: charging stays with the phone's own charge-guard | done |
@@ -58,7 +58,7 @@ API calls and the Kotlin sources, plus the measured notes in the handoff from th
 | Port forwarding | PortForwarder | port | done |
 | Databases, Documents | Databases (SQLite) | port (Python's sqlite3) | done |
 | Dynamic DNS | Ddns | port | done |
-| Firewall (who may open the dashboard) | Firewall | port | done (web rules: port 80 and port forwarding until web hosting is ported) |
+| Firewall (who may open the dashboard) | Firewall | port | done (web rules: Caddy, port 80 and port forwarding) |
 | Domains, request logs | Domains + Caddy | port with Web hosting | later |
 | Deployments, pipelines, hooks | Deploys, DeployApi | port | later |
 | Mail (Stalwart setup) | Mail | port | later |

@@ -1,7 +1,7 @@
 """IP allow and deny rules (Firewall.kt, firewall.json).
 
-"dashboard" rules are enforced by homedroidd for every request. "web" rules apply, on Linux, to the port 80 relay
-and to port forwarding (on Android they go into Caddy, which isn't ported yet). Deny wins; when a scope has allow
+"dashboard" rules are enforced by homedroidd for every request. "web" rules apply to Caddy (web hosting), the port 80
+relay and port forwarding. Deny wins; when a scope has allow
 rules, only those addresses get in. Port forwarding still serves private networks only whatever the rules say.
 """
 from __future__ import annotations
@@ -93,11 +93,21 @@ class Firewall:
     def __init__(self, path: str):
         self.path = path
         self.lock = threading.Lock()
+        self.on_change = lambda: None  # applies the web rules elsewhere (Caddy); an error rolls the change back
         try:
             with open(path) as f:
                 self.rules = parse_rules(json.load(f))
         except (OSError, ValueError):
             self.rules = []
+
+    def _save(self, rules: list[dict]) -> None:
+        tmp = self.path + ".new"
+        with open(tmp, "w") as f:
+            json.dump({"rules": _public(rules)}, f, indent=2)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, self.path)
+        self.rules = rules
 
     def allows(self, scope: str, addr: str) -> bool:
         return allows(self.rules, scope, parse_ip(addr))
@@ -117,12 +127,12 @@ class Firewall:
             if not allows(nxt, "dashboard", parse_ip(you)):
                 return 409, {"error": f"These rules would block your own address ({you}) from the dashboard"}
             with self.lock:
-                tmp = self.path + ".new"
-                with open(tmp, "w") as f:
-                    json.dump({"rules": _public(nxt)}, f, indent=2)
-                    f.flush()
-                    os.fsync(f.fileno())
-                os.replace(tmp, self.path)
-                self.rules = nxt
+                previous = self.rules
+                self._save(nxt)
+                err = self.on_change()
+                if err:
+                    self._save(previous)
+                    self.on_change()
+                    return 409, {"error": f"Caddy rejected the web rules: {err}"}
             return 200, self.json(you)
         return 404, {"error": "No such firewall endpoint"}

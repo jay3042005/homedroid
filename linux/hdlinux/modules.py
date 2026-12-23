@@ -235,7 +235,8 @@ class Modules:
         self.alpine = Alpine(layout)
         self.core_hooks: dict = {}
         self.extra_core: list = []
-        self.core_switches: dict = {}  # id -> switch(on) returning an error or None  # built-in modules that report themselves (network tools)  # built-in switches with work to do, like the battery guard releasing its plug
+        self.core_switches: dict = {}
+        self.extra_specs: list = []  # built-in modules that run units of their own (web hosting, tunnel)  # id -> switch(on) returning an error or None  # built-in modules that report themselves (network tools)  # built-in switches with work to do, like the battery guard releasing its plug
         self.catalog = catalog.load(layout.asset("apps.json"))
         try:
             with open(layout.asset("resources.json"), encoding="utf-8") as f:
@@ -346,10 +347,11 @@ class Modules:
     # ---- reconcile -------------------------------------------------------------------------------
 
     def desired(self) -> list[units.UnitSpec]:
+        extra = [s for f in self.extra_specs for s in f()]
         if not self.alpine.installed:
-            return []
+            return extra
         off = self.disabled() | self.held()
-        out = []
+        out = list(extra)
         for app in self.installed():
             if app.id in off or not app.supports(self.arch):
                 continue
@@ -625,16 +627,17 @@ class Modules:
                        "description": "Wake computers at home from anywhere: the phone sends the magic packet on your network.",
                        "state": "ready" if wol else "stopped"})
         for extra in self.extra_core:
-            result.append(extra())
+            got = extra()
+            result.extend(got if isinstance(got, list) else [got])
         guard = self.config.get("batteryGuardEnabled", False)
         result.append({"id": "battery", "name": "Battery guard", "kind": "core", "installed": True, "enabled": guard, "port": 0,
                        "description": "Keeps the battery between two levels by switching a smart plug on and off.",
                        "state": "ready" if guard else "stopped"})
         return result
 
-    def set_core(self, core_id: str, on: bool) -> str | None:
+    def set_core(self, core_id: str, on: bool, body: dict | None = None) -> str | None:
         if core_id in self.core_switches:
-            return self.core_switches[core_id](on)
+            return self.core_switches[core_id](on, body or {})
         if core_id in SIMPLE_CORE:
             hook = self.core_hooks.get(core_id)
             if hook:

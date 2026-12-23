@@ -24,6 +24,7 @@ from .batteryguard import BatteryGuard
 from .databases import Databases
 from .ddns import Ddns
 from .files import FileBrowser
+from .hosting import Hosting
 from .network import NetworkTools
 from .firewall import Firewall
 from .modules import CORE, SIMPLE_CORE, Modules
@@ -122,7 +123,26 @@ class App:
         self.databases = Databases(layout, modules, lambda: self.files)
         self.network = NetworkTools(config, modules.alpine, jobs, self.metrics)
         modules.extra_core.append(self.network.module)
-        modules.core_switches["network"] = self.network.enable
+        modules.core_switches["network"] = lambda on, body: self.network.enable(on)
+        self.hosting = Hosting(layout, config, lambda: self.firewall.rules)
+        modules.extra_core.append(self.hosting.modules)
+        modules.extra_specs.append(self.hosting.specs)
+
+        def switch(fn):
+            def run(on, body):
+                err = fn(on, body)
+                if err is None:
+                    threading.Thread(target=modules.reconcile, daemon=True).start()
+                return err
+            return run
+        modules.core_switches["web"] = switch(self.hosting.set_web)
+        modules.core_switches["tunnel"] = switch(self.hosting.set_tunnel)
+
+        def firewall_changed():
+            if self.hosting.write_firewall():
+                return self.hosting.reload()
+            return None
+        self.firewall.on_change = firewall_changed
         self.ssh = Ssh(layout, config)
         self.terminals = Terminals(layout, config, self.ssh)
         self.forwards = PortForwards(os.path.join(layout.state, "port-forwards.json"),
@@ -613,7 +633,7 @@ class Handler(BaseHTTPRequestHandler):
         if any(c["id"] == app_id for c in CORE) or app_id in SIMPLE_CORE or app_id in m.core_switches:
             if action not in ("enable", "disable"):
                 return self.error(400, "built-in modules can only be enabled or disabled")
-            err = m.set_core(app_id, action == "enable")
+            err = m.set_core(app_id, action == "enable", body)
             return self.error(409, err) if err else self.ok()
         app = m.app(app_id)
         if app is None:

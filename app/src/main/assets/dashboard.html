@@ -12563,11 +12563,11 @@ const linuxCopy = {
   en: {storage: 'Folder', storageTitle: '%1 folder', storageText: 'Where %1 keeps its %2 on the phone. Existing files are not moved. Leave it empty to keep it inside Homedroid.',
     storageField: 'Folder on the phone', storageSave: 'Save', storageSaved: '%1 now uses %2. Existing files were not moved.', storageInside: 'inside Homedroid',
     termIdle: 'Connect to open a shell as the phone\u2019s own user, or pick Alpine above for the module system.',
-    fwPanel: 'On Linux every address follows these rules, the phone\u2019s own 127.0.0.1 too. Web site rules apply to port 80 and to port forwarding.'},
+    fwPanel: 'On Linux every address follows these rules, the phone\u2019s own 127.0.0.1 too. Web site rules apply to web hosting, port 80 and port forwarding.'},
   'pt-BR': {storage: 'Pasta', storageTitle: 'Pasta: %1', storageText: 'Onde o %1 guarda %2 no telefone. Os arquivos existentes não são movidos. Deixe vazio para manter dentro do Homedroid.',
     storageField: 'Pasta no telefone', storageSave: 'Salvar', storageSaved: '%1 agora usa %2. Os arquivos existentes não foram movidos.', storageInside: 'dentro do Homedroid',
     termIdle: 'Conecte para abrir um shell com o usuário do telefone, ou escolha Alpine acima para o sistema dos módulos.',
-    fwPanel: 'No Linux, todo endereço segue estas regras, inclusive o 127.0.0.1 do próprio telefone. As regras de sites valem para a porta 80 e o encaminhamento de portas.'},
+    fwPanel: 'No Linux, todo endereço segue estas regras, inclusive o 127.0.0.1 do próprio telefone. As regras de sites valem para a hospedagem web, a porta 80 e o encaminhamento de portas.'},
 };
 const linuxText = () => linuxCopy[moduleConnectionLocale()] || linuxCopy.en;
 const linuxFill = (t, ...v) => v.reduce((s, x, i) => s.replace(`%${i + 1}`, x), t);
