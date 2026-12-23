@@ -21,9 +21,9 @@ API calls and the Kotlin sources, plus the measured notes in the handoff from th
 | Container modules | own OCI puller + proot | Linux equivalent: podman (`fuse-overlayfs` on the C65) | done, untested on the phone |
 | Jellyfin hardware encoding | ffmpeg shim to MediaCodec | port: real V4L2 encoder if there is one, else fast software x264 | done |
 | Update check, Update all | AppUpdates | port (same five drivers; image versions recorded at pull) | done |
-| Job progress bar | Jobs progress | port | later |
-| First-run login for Audiobookshelf (`setup-login`) | AppAuth | port | later |
-| "Finish setup" notice (`dismiss-setup-notice`) | SetupNoticeCore | port | later |
+| Job progress bar | Jobs progress | port | done (apk and wget; podman pulls show no bar) |
+| First-run login for Audiobookshelf (`setup-login`) | AppAuth | port | done |
+| "Finish setup" notice (`dismiss-setup-notice`) | SetupNoticeCore | port | done |
 | Minecraft server settings, versions, plugins | MinecraftCore, MinecraftPaper | port | later |
 | Move a module to another phone (`export`, move) | Cluster | port with Cluster | later |
 

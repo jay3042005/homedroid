@@ -44,6 +44,8 @@ class App:
     update_kind: str
     openable: bool = True
     setup_notice: bool = False
+    auth_setup_kind: str | None = None
+    auth_setup_dir: str | None = None
     after: list[str] = field(default_factory=list)
     has_connection: bool = False
     # Connection details for services without a login page of their own (ModuleConnection in the app).
@@ -120,6 +122,8 @@ def parse(text: str) -> list[App]:
             update_kind=update.get("kind") or ("oci" if images else "manual"),
             openable=o.get("openable", True),
             setup_notice=bool(o.get("setupNotice")),
+            auth_setup_kind=(o.get("authSetup") or {}).get("kind") or None,
+            auth_setup_dir=(o.get("authSetup") or {}).get("dataDir") or None,
             after=_strings(o.get("after")),
             has_connection=bool(o.get("connection")),
             connection_user=(o.get("connection") or {}).get("username"),

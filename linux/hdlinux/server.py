@@ -17,7 +17,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit, parse_qs
 
-from . import VERSION, alpine, device, diagnostics, units
+from . import VERSION, alpine, appauth, device, diagnostics, units
 from .features import Root
 from .backups import Backups
 from .files import FileBrowser
@@ -564,14 +564,37 @@ class Handler(BaseHTTPRequestHandler):
         app = m.app(app_id)
         if app is None:
             return self.error(404, f"no module {app_id}")
-        if jobs.running and action in ("install", "update", "remove", "clear"):
+        if jobs.running and action in ("install", "update", "remove", "clear", "setup-login"):
             return self.error(409, "another install is running")
+        if action == "dismiss-setup-notice":
+            if not m.is_installed(app):
+                return self.error(409, f"{app.name} isn't installed")
+            appauth.dismiss_notice(self.app.layout.app_data(app.id))
+            return self.ok()
+        if action == "setup-login":
+            if not m.is_installed(app):
+                return self.error(409, f"{app.name} isn't installed")
+            if app.id in m.disabled():
+                return self.error(409, f"Turn {app.name} on first")
+            d = m.auth_config_dir(app)
+            if not d:
+                return self.error(400, f"{app.name} does not support dashboard login setup")
+
+            def text(k):
+                v = body.get(k)
+                return v if isinstance(v, str) else ""
+            confirm = body.get("confirmPassword")
+            restart = lambda: subprocess.run(["systemctl", "restart", "--no-block", *[s.name for s in m.specs(app)][-1:]],
+                                             capture_output=True)
+            status, out = appauth.setup_login(d, app.name, app.port, text("username"), text("password"),
+                                              confirm if isinstance(confirm, str) else None, restart=restart)
+            return self.json(out, status)
         if action == "install":
-            started = jobs.start(f"Installing {app.name}", lambda: m.install(app))
+            started = jobs.start(f"Installing {app.name}", lambda: m.install(app), app.name)
         elif action == "update":
             if not m.is_installed(app):
                 return self.error(409, f"{app.name} isn't installed")
-            started = jobs.start(f"Updating {app.name}", lambda: m.update(app))
+            started = jobs.start(f"Updating {app.name}", lambda: m.update(app), app.name)
         elif action == "remove":
             if not m.is_installed(app):
                 return self.error(409, f"{app.name} isn't installed")

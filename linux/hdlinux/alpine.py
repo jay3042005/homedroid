@@ -154,6 +154,16 @@ class Alpine:
         if os.path.lexists(probe):
             os.remove(probe)
         os.symlink("/usr/lib/jellyfin-ffmpeg/ffprobe", probe)
+        for name in ("apk", "wget"):
+            src = self.layout.asset(os.path.join("shims", name))
+            if os.path.exists(src):
+                with open(src, encoding="utf-8") as f:
+                    text = f.read().replace("\r\n", "\n")
+                dst = os.path.join(self.root, "usr/local/lib/homedroid/shim", name)
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                with open(dst, "w", encoding="utf-8") as f:
+                    f.write(text)
+                os.chmod(dst, 0o755)
         os.makedirs(self.layout.helpers, exist_ok=True)
         self._install_file(self.layout.asset(AUDIOBOOKSHELF_BOOTSTRAP),
                            os.path.join(self.layout.helpers, AUDIOBOOKSHELF_BOOTSTRAP), 0o755)
@@ -176,7 +186,10 @@ class Alpine:
                 "-p", "Slice=homedroid.slice", "-p", "CPUWeight=10", "-p", "IOWeight=10", "-p", "Nice=10"]
         for host, guest in binds or []:
             argv += ["-p", f"BindPaths={host}:{guest}"]
-        for k, v in {**BASE_ENV, **(env or {})}.items():
+        base = dict(BASE_ENV)
+        if (env or {}).get("HOMEDROID_JOB"):  # install and update jobs: the apk and wget shims report progress
+            base["PATH"] = "/usr/local/lib/homedroid/shim:" + base["PATH"]
+        for k, v in {**base, **(env or {})}.items():
             argv += [f"--setenv={k}={v}"]
         return argv + ["/bin/sh", "-c", script]
 

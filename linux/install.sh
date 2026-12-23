@@ -26,6 +26,8 @@ for f in dashboard.html favicon.svg apps.json resources.json media-stack.sh audi
     install -m 644 "$ASSETS/$f" "$DEST/usr/share/homedroid/assets/$f"
 done
 install -m 644 "$ASSETS"/vendor/* "$DEST/usr/share/homedroid/assets/vendor/"
+install -d "$DEST/usr/share/homedroid/assets/shims"
+install -m 644 "$ASSETS"/shims/apk "$ASSETS"/shims/wget "$DEST/usr/share/homedroid/assets/shims/"
 install -m 644 "$ASSETS"/module-icons/*.png "$DEST/usr/share/homedroid/assets/module-icons/"
 install -m 644 "$ASSETS"/guides/*.png "$DEST/usr/share/homedroid/assets/guides/"
 install -m 644 "$REPO/LICENSE" "$DEST/usr/share/licenses/homedroid-linux/LICENSE"

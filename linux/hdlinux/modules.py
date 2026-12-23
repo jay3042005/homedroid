@@ -14,7 +14,7 @@ import subprocess
 import threading
 import time
 
-from . import catalog, logins, startorder, units, updates
+from . import appauth, catalog, jobprogress, logins, startorder, units, updates
 from .alpine import Alpine, registry_arch
 from .layout import Layout
 
@@ -52,25 +52,45 @@ class Jobs:
     def __init__(self):
         self.lock = threading.Lock()
         self.title = None
+        self.subject = None
         self.running = False
         self.error = None
         self.log: list[str] = []
+        self.tracker = jobprogress.Tracker()
 
     def line(self, text: str) -> None:
+        """A line of job output; progress lines from the apk and wget shims move the bar instead."""
+        p = jobprogress.parse_line(text) if len(text) < 80 else None
+        if p is not None:
+            if self.running:
+                self.tracker.report(p[0], self.subject, *p[1:])
+            return
         with self.lock:
             self.log.append(text)
             if len(self.log) > 2000:
                 del self.log[:1000]
 
+    def report_bytes(self, done: int, total: int | None, phase: str = jobprogress.PHASE_DOWNLOAD) -> None:
+        if self.running:
+            self.tracker.report(phase, self.subject, jobprogress.UNIT_BYTES, done, total)
+
+    def step(self, subject: str | None) -> None:
+        """The next thing the job works on (a module's name in Update all); the bar starts over."""
+        self.subject = subject
+        self.tracker.clear()
+
     def json(self) -> dict:
         with self.lock:
-            return {"title": self.title, "running": self.running, "error": self.error, "progress": None, "log": self.log[-200:]}
+            return {"title": self.title, "running": self.running, "error": self.error,
+                    "progress": self.tracker.current if self.running else None, "log": self.log[-200:]}
 
-    def start(self, title: str, work) -> bool:
+    def start(self, title: str, work, subject: str | None = None) -> bool:
         with self.lock:
             if self.running:
                 return False
             self.title, self.running, self.error, self.log = title, True, None, []
+            self.subject = subject
+            self.tracker.clear()
 
         def run():
             try:
@@ -81,6 +101,7 @@ class Jobs:
                 self.running = False
                 self.error = err
                 self.log.append(f"==> {err}" if err else "==> Done")
+            self.tracker.clear()
 
         threading.Thread(target=run, name="job", daemon=True).start()
         return True
@@ -494,6 +515,7 @@ class Modules:
             return None
         done, failed = [], []
         for a in todo:
+            self.jobs.step(a.name)
             try:
                 err = self.update(a)
             except Exception as e:
@@ -630,12 +652,18 @@ class Modules:
                  "enabled": inst and app.id not in off, "hasConnection": inst and app.has_connection,
                  "storageLabel": app.storage_label, "storageDir": self.storage_dir(app),
                  "sharedWith": [a.name for a in self.sharing(app)],
-                 "setupNotice": False, "startAfterCatalog": app.after, "startAfterUser": self.start_after(app.id),
+                 "setupNotice": appauth.notice_visible(app.setup_notice, inst, self.layout.app_data(app.id)),
+                 "startAfterCatalog": app.after, "startAfterUser": self.start_after(app.id),
                  "services": app.service_names}
             if not app.supports(self.arch):
                 o["unavailable"] = f"Not available for {self.arch}"
             if inst:
                 o["update"] = self.updates.status(app)
+                auth_dir = self.auth_config_dir(app)
+                if auth_dir:
+                    st = appauth.status(auth_dir)
+                    if st:
+                        o["loginSetup"] = st
                 ss = [states.get(n, (None, 0)) for n in all_specs.get(app.id, [])]
                 o["state"] = aggregate([s for s, _ in ss])
                 o["restarts"] = sum(r for _, r in ss)
@@ -657,6 +685,12 @@ class Modules:
             apps.append(o)
         return {"core": self._core_json(), "apps": apps, "job": self.jobs.json(), "updateChecking": self.updates.checking,
                 "alpineMigration": {"pending": False, "from": None, "to": None, "apkApps": [], "jumps": []}}
+
+    def auth_config_dir(self, app: catalog.App) -> str | None:
+        """The folder an app with first-run login setup keeps its database in (authSetup.dataDir in apps.json)."""
+        if app.auth_setup_kind != appauth.KIND_AUDIOBOOKSHELF or not app.auth_setup_dir:
+            return None
+        return os.path.join(self.layout.app_data(app.id), app.auth_setup_dir)
 
     def services_json(self) -> list[dict]:
         names = [s.name for s in self.desired()]
