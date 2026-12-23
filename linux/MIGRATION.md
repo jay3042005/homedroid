@@ -57,7 +57,7 @@ API calls and the Kotlin sources, plus the measured notes in the handoff from th
 | SSH keys, sessions, history | SshAdmin | port: the terminal user's ~/.ssh/authorized_keys, sshd's logins from the journal, bash history | done |
 | Port forwarding | PortForwarder | port | done |
 | Databases, Documents | Databases (SQLite) | port (Python's sqlite3) | later |
-| Dynamic DNS | Ddns | port | later |
+| Dynamic DNS | Ddns | port | done |
 | Firewall (who may open the dashboard) | Firewall | port | done (web rules: port 80 and port forwarding until web hosting is ported) |
 | Domains, request logs | Domains + Caddy | port with Web hosting | later |
 | Deployments, pipelines, hooks | Deploys, DeployApi | port | later |
