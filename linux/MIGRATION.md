@@ -80,8 +80,8 @@ API calls and the Kotlin sources, plus the measured notes in the handoff from th
 | zram | /sys/block/zram0 | keep for other phones; leave zram-generator's zram alone | done; only shows zram when zram-generator owns it |
 | Keep alive | Android doze, wake locks | Linux equivalent: an opt-in keep-awake file the phone's sleep script checks | later (the phone's side isn't made yet) |
 | Disks (USB drives) | mount through su | port | later |
-| CPU governor | sysfs | port, opt-in, careful with the phone's smoothness | later |
-| Reboot | `reboot` | port (systemctl reboot, asks first) | later |
+| CPU governor | sysfs | port, opt-in, careful with the phone's smoothness | done (off until turned on in Root) |
+| Reboot | `reboot` | port (systemctl reboot, asks first) | done (scheduled, off until turned on in Root) |
 | Root updates (install APK updates as root) | pm install | hide: Android only | hidden |
 | Wi-Fi repeater routing | Android routing | hide: Android only | hidden |
 | Chroot mode | chroot instead of proot | not needed: every Alpine module already runs in a real chroot | hidden |

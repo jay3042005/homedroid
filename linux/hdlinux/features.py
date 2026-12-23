@@ -1256,3 +1256,234 @@ class Root:
                     return 502, {**out, "error": o.detail or o.code, "code": o.code}
                 return 200, out
             return 404, {"error": "No such root endpoint", "code": "not_found"}
+
+
+# ---- scheduled reboot (RootRebootCore) -----------------------------------------------------------
+
+R_DEFAULT = {"time": "04:00", "days": [0, 1, 2, 3, 4, 5, 6], "minUptimeHours": 12}
+R_MAX_UPTIME_HOURS = 720
+R_GRACE_S = 600
+_R_TIME = re.compile(r"([01][0-9]|2[0-3]):([0-5][0-9])")
+
+
+def r_lenient(j: dict) -> dict:
+    m = _R_TIME.fullmatch(str(j.get("time", "")))
+    days = sorted({d for d in (j.get("days") or []) if isinstance(d, int) and not isinstance(d, bool) and 0 <= d <= 6})
+    up = j.get("minUptimeHours")
+    up = up if isinstance(up, int) and not isinstance(up, bool) and 1 <= up <= R_MAX_UPTIME_HOURS else R_DEFAULT["minUptimeHours"]
+    return {"time": m.group(0) if m else R_DEFAULT["time"], "days": days or R_DEFAULT["days"], "minUptimeHours": up}
+
+
+def r_settings(posted: dict, current: dict) -> dict:
+    s = r_lenient(current)
+    if "time" in posted:
+        if not isinstance(posted["time"], str) or not _R_TIME.fullmatch(posted["time"].strip()):
+            raise Invalid("invalid_time", "The time is HH:MM, 00:00 to 23:59")
+        s["time"] = posted["time"].strip()
+    if "days" in posted:
+        a = posted["days"]
+        if not isinstance(a, list) or any(_whole(d) is None or not 0 <= _whole(d) <= 6 for d in a):
+            raise Invalid("invalid_days", "days is a list of 0 (Sunday) to 6 (Saturday)")
+        if not a:
+            raise Invalid("invalid_days", "Choose at least one day")
+        s["days"] = sorted({_whole(d) for d in a})
+    if "minUptimeHours" in posted:
+        n = _whole(posted["minUptimeHours"])
+        if n is None or not 1 <= n <= R_MAX_UPTIME_HOURS:
+            raise Invalid("invalid_uptime", f"minUptimeHours is a whole number of hours from 1 to {R_MAX_UPTIME_HOURS}")
+        s["minUptimeHours"] = n
+    return s
+
+
+def _r_at(day: float, s: dict) -> float:
+    """The scheduled time on the local calendar day that holds [day] (epoch seconds)."""
+    t = time.localtime(day)
+    h, m = (int(x) for x in s["time"].split(":"))
+    return time.mktime((t.tm_year, t.tm_mon, t.tm_mday, h, m, 0, 0, 0, -1))
+
+
+def _r_weekday(day: float) -> int:
+    return (time.localtime(day).tm_wday + 1) % 7  # 0 = Sunday, as in the app
+
+
+def r_next(now: float, s: dict) -> float | None:
+    for i in range(9):
+        d = now + i * 86400
+        if _r_weekday(d) in s["days"]:
+            t = _r_at(d, s)
+            if t > now:
+                return t
+    return None
+
+
+def r_last(now: float, s: dict) -> float | None:
+    for i in range(9):
+        d = now - i * 86400
+        if _r_weekday(d) in s["days"]:
+            t = _r_at(d, s)
+            if t <= now:
+                return t
+    return None
+
+
+def r_due(now: float, uptime_s: float, last_request: float, s: dict) -> bool:
+    t = r_last(now, s)
+    return t is not None and now - t < R_GRACE_S and last_request < t and uptime_s >= s["minUptimeHours"] * 3600
+
+
+class Reboot(Feature):
+    """Restarts the phone with `systemctl reboot` on the chosen days, never sooner than the minimum uptime after the
+    last start, so a reboot that lands inside the grace window can't loop. Off unless turned on in Root."""
+    id = "reboot"
+    revert_on_stop = True
+
+    def __init__(self, store, log, root: str = "/", reboot=lambda: _run(["systemctl", "reboot"])):
+        super().__init__(store)
+        self.log, self.root, self.reboot = log, root, reboot
+        self.settings_now = None
+        self.thread = None
+        self.stop_event = threading.Event()
+        self.last_request = 0.0
+
+    def settings(self, posted, current):
+        return r_settings(posted, current)
+
+    def uptime(self) -> float:
+        try:
+            return float((_read(os.path.join(self.root, "proc/uptime")) or "0").split()[0])
+        except ValueError:
+            return 0.0
+
+    def tick(self, now: float | None = None) -> bool:
+        s = r_lenient(self.settings_now or {})
+        now = time.time() if now is None else now
+        if not r_due(now, self.uptime(), self.last_request, s):
+            return False
+        self.last_request = now
+        self.log("Scheduled reboot: restarting the phone now")
+        rc, out = self.reboot()
+        if rc:
+            self.log(f"Scheduled reboot: the reboot command failed ({out.strip()[:120] or f'status {rc}'})")
+        return True
+
+    def apply(self, settings):
+        self.settings_now = settings
+        if self.thread is None or not self.thread.is_alive():
+            self.stop_event = threading.Event()
+
+            def loop(ev=self.stop_event):
+                while not ev.wait(60):
+                    try:
+                        self.tick()
+                    except Exception as e:
+                        self.log(f"Scheduled reboot: {e}")
+            self.thread = threading.Thread(target=loop, name="root-reboot", daemon=True)
+            self.thread.start()
+        return OK
+
+    def revert(self, settings):
+        self.stop_event.set()
+        self.thread = None
+        return OK
+
+    def stop(self):
+        self.stop_event.set()
+
+    def status(self, settings):
+        s = r_lenient(settings)
+        nxt = r_next(time.time(), s)
+        return {**s, "nextRun": int(nxt) if nxt else None, "running": self.thread is not None and self.thread.is_alive(),
+                "autostart": True}
+
+
+# ---- CPU power profile (RootCpuCore) -------------------------------------------------------------
+
+CPU_BASE = "/sys/devices/system/cpu/cpufreq"
+_GOV = re.compile(r"[a-z0-9_]{1,32}")
+_POLICY = re.compile(r"policy[0-9]{1,3}")
+
+
+def cpu_settings(posted: dict, current: dict) -> dict:
+    g = str(posted.get("governor", current.get("governor", "")) or "").strip()
+    if g and not _GOV.fullmatch(g):
+        raise Invalid("invalid_governor", "A governor name is lower case letters, digits and _")
+    return {"governor": g}
+
+
+class Cpu(Feature):
+    """Sets the cpufreq governor of every policy that offers it; the governors found before the first change are
+    kept and restored when turned off. Off unless turned on in Root."""
+    id = "cpu"
+
+    def __init__(self, store, root: str = "/"):
+        super().__init__(store)
+        self.root = root
+        self.policies: list[dict] = []
+        self.scanned = 0.0
+        self.applied = ""
+
+    def p(self, path: str) -> str:
+        return os.path.join(self.root, path.lstrip("/"))
+
+    def settings(self, posted, current):
+        return cpu_settings(posted, current)
+
+    def scan(self) -> list[dict]:
+        out = []
+        for d in sorted(glob.glob(self.p(CPU_BASE + "/policy*"))):
+            name = os.path.basename(d)
+            if not _POLICY.fullmatch(name) or not os.path.isdir(d):
+                continue
+            avail = [g for g in (_read(d + "/scaling_available_governors") or "").split() if _GOV.fullmatch(g)]
+            out.append({"name": name, "available": avail, "current": _read(d + "/scaling_governor") or ""})
+        self.policies, self.scanned = out, time.time()
+        return out
+
+    def _write(self, name: str, governor: str) -> bool:
+        f = self.p(f"{CPU_BASE}/{name}/scaling_governor")
+        _write(f, governor)
+        return _read(f) == governor
+
+    def apply(self, settings):
+        self.scan()
+        g = settings.get("governor", "")
+        if not g:
+            self.applied = ""
+            return OK
+        targets = [p for p in self.policies if g in p["available"]]
+        if not targets:
+            self.applied = ""
+            offered = list(dict.fromkeys(x for p in self.policies for x in p["available"]))
+            return unsupported(f'This phone doesn\'t offer "{g}"' + (f" (available: {', '.join(offered)})" if offered else ""))
+        prev = dict((self.store.get(self.id) or {}).get("previous") or {})
+        for p in targets:
+            if p["name"] not in prev and _GOV.fullmatch(p["current"]):
+                prev[p["name"]] = p["current"]
+        self.store.set(self.id, {"previous": prev})
+        bad = [p["name"] for p in targets if not self._write(p["name"], g)]
+        self.scan()
+        if bad:
+            return failed(f'The kernel refused "{g}" on {", ".join(bad)}')
+        self.applied = g
+        return OK
+
+    def revert(self, settings):
+        prev = dict((self.store.get(self.id) or {}).get("previous") or {})
+        self.applied = ""
+        bad = [n for n, g in prev.items() if _POLICY.fullmatch(n) and _GOV.fullmatch(g) and not self._write(n, g)]
+        self.scan()
+        if bad:
+            return failed(f"Could not restore {', '.join(bad)}")
+        self.store.set(self.id, {"previous": {}})
+        return OK
+
+    def status(self, settings):
+        if not self.policies:
+            self.scan()
+        return {"governors": list(dict.fromkeys(x for p in self.policies for x in p["available"])), "policies": self.policies,
+                "scanned": int(self.scanned), "applied": self.applied}
+
+    def action(self, name, body, settings):
+        if name != "scan":
+            return None
+        return OK if self.scan() else unsupported("No CPU frequency policies found")
