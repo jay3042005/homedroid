@@ -178,9 +178,12 @@ class Alpine:
         os.chmod(tmp, mode)
         os.replace(tmp, dst)
 
-    def command(self, script: str, env: dict[str, str] | None = None, binds: list[tuple[str, str]] | None = None) -> list[str]:
-        """argv that runs [script] with /bin/sh inside the rootfs, as root, on the host network."""
+    def command(self, script: str, env: dict[str, str] | None = None, binds: list[tuple[str, str]] | None = None,
+                unit: str | None = None) -> list[str]:
+        """argv that runs [script] with /bin/sh inside the rootfs, as root, on the host network. With [unit], the
+        transient service has that name, so `systemctl stop` can end it."""
         argv = ["systemd-run", "--wait", "--pipe", "--quiet", "--collect", "--service-type=exec",
+                *([f"--unit={unit}"] if unit else []),
                 "-p", f"RootDirectory={self.root}", "-p", "MountAPIVFS=yes", "-p", "WorkingDirectory=/root",
                 # Installs and updates run at the lowest priority, so the phone stays smooth meanwhile.
                 "-p", "Slice=homedroid.slice", "-p", "CPUWeight=10", "-p", "IOWeight=10", "-p", "Nice=10"]

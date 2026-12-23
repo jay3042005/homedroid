@@ -233,7 +233,9 @@ class Modules:
         self.config = config
         self.jobs = jobs
         self.alpine = Alpine(layout)
-        self.core_hooks: dict = {}  # built-in switches with work to do, like the battery guard releasing its plug
+        self.core_hooks: dict = {}
+        self.extra_core: list = []
+        self.core_switches: dict = {}  # id -> switch(on) returning an error or None  # built-in modules that report themselves (network tools)  # built-in switches with work to do, like the battery guard releasing its plug
         self.catalog = catalog.load(layout.asset("apps.json"))
         try:
             with open(layout.asset("resources.json"), encoding="utf-8") as f:
@@ -622,6 +624,8 @@ class Modules:
         result.append({"id": "wol", "name": "Wake on LAN", "kind": "core", "installed": True, "enabled": wol, "port": 0,
                        "description": "Wake computers at home from anywhere: the phone sends the magic packet on your network.",
                        "state": "ready" if wol else "stopped"})
+        for extra in self.extra_core:
+            result.append(extra())
         guard = self.config.get("batteryGuardEnabled", False)
         result.append({"id": "battery", "name": "Battery guard", "kind": "core", "installed": True, "enabled": guard, "port": 0,
                        "description": "Keeps the battery between two levels by switching a smart plug on and off.",
@@ -629,6 +633,8 @@ class Modules:
         return result
 
     def set_core(self, core_id: str, on: bool) -> str | None:
+        if core_id in self.core_switches:
+            return self.core_switches[core_id](on)
         if core_id in SIMPLE_CORE:
             hook = self.core_hooks.get(core_id)
             if hook:
