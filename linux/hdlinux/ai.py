@@ -456,7 +456,7 @@ class Ai:
                         return self.wfile.write(body)
                     # Like DNS and port forwarding: the phone has a public IPv6 address, so only home and tailnet clients.
                     from .features import private_source
-                    if not private_source(self.client_address[0]):
+                    if not (private_source(self.client_address[0]) or ai.tailnet(self.client_address[0])):
                         return self.error(403, "The AI API answers clients on your own network only")
                     h = self.headers.get("Authorization") or ""
                     given = h[7:].strip() if h.lower().startswith("bearer ") else None
@@ -502,6 +502,17 @@ class Ai:
                 self.httpd.shutdown()
                 self.httpd.server_close()
                 self.httpd = None
+
+    @staticmethod
+    def tailnet(addr: str) -> bool:
+        import ipaddress
+        try:
+            ip = ipaddress.ip_address(addr.split("%", 1)[0])
+        except ValueError:
+            return False
+        if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
+            ip = ip.ipv4_mapped
+        return ip.version == 4 and ip in ipaddress.ip_network("100.64.0.0/10")
 
     def guard(self, client: str, ok: bool) -> tuple[bool, int]:
         with self.lock:
