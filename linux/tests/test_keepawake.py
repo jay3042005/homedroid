@@ -2,27 +2,34 @@ import os
 import tempfile
 import unittest
 
+from hdlinux.features import Root, Store
 from hdlinux.keepawake import KeepAwake
 
 
 class Cfg(dict):
-    def get(self, k, d=None):
-        return super().get(k, d)
+    def set(self, k, v):
+        self[k] = v
 
 
 class KeepAwakeTest(unittest.TestCase):
-    def test_marker_and_opt_out(self):
-        marker = os.path.join(tempfile.mkdtemp(), "run", "keep-awake")
-        k = KeepAwake(Cfg(), marker, inhibit=lambda name: None)
-        k.start()
+    def test_off_by_default_and_switched_in_root(self):
+        d = tempfile.mkdtemp()
+        marker = os.path.join(d, "run", "keep-awake")
+        k = KeepAwake(Store(os.path.join(d, "s.json")), marker, inhibit=lambda name: None)
+        cfg = Cfg()
+        root = Root(cfg, [k])
+        root.start()
+        self.assertFalse(os.path.exists(marker))  # off until the owner turns it on: it costs battery
+        self.assertFalse(root.json()["features"]["keep-alive"]["enabled"])
+        st, out = root.handle("POST", ["keep-alive"], {"enabled": True})
+        self.assertEqual(st, 200, out)
         self.assertTrue(os.path.exists(marker))
-        self.assertEqual(k.json(), {"enabled": True, "inhibitor": False, "marker": True})
-        k.stop()
+        root.stop()  # homedroidd stopping lets the phone sleep again
         self.assertFalse(os.path.exists(marker))
-        off = KeepAwake(Cfg(keepAwake=False), marker, inhibit=lambda name: "/bin/true")
-        off.start()
+        root.start()
+        self.assertTrue(os.path.exists(marker))
+        root.handle("POST", ["keep-alive"], {"enabled": False})
         self.assertFalse(os.path.exists(marker))
-        self.assertIsNone(off.proc)
 
 
 if __name__ == "__main__":

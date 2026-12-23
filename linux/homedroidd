@@ -16,6 +16,7 @@ from hdlinux.layout import Layout  # noqa: E402
 from hdlinux.modules import Config, Jobs, Modules  # noqa: E402
 from hdlinux.server import App, serve  # noqa: E402
 from hdlinux.disks import Disks  # noqa: E402
+from hdlinux.keepawake import KeepAwake  # noqa: E402
 from hdlinux.terminal import terminal_user  # noqa: E402
 
 
@@ -60,7 +61,8 @@ def main() -> int:
     ports = Ports(store, log, args.port, lambda: modules.app_enabled("adguard"))
     modules.after_reconcile.append(ports.refresh)
     root = Root(config, [ports, ChargeCurrent(store), ThermalGuard(store, modules, log), WifiWatchdog(store, log), Zram(store),
-                         Reboot(store, log), Cpu(store), Disks(store, modules, lambda: terminal_user(config))])
+                         Reboot(store, log), Cpu(store), Disks(store, modules, lambda: terminal_user(config)),
+                         KeepAwake(store)])
 
     app = App(layout, config, modules, root, jobs)
     httpd = serve(app, args.host, args.port)
@@ -79,9 +81,6 @@ def main() -> int:
         from hdlinux.server import ClusterHandler
         app.cluster.start(ClusterHandler)
     app.battery_guard.start()
-    from hdlinux.keepawake import KeepAwake
-    awake = KeepAwake(config)
-    awake.start()
     ports.web_client_ok = lambda addr: app.firewall.allows("web", addr)
 
     def stop(*_):
@@ -90,7 +89,6 @@ def main() -> int:
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
     httpd.serve_forever()
-    awake.stop()
     root.stop()
     # The module units are PartOf=homedroid.service: systemd stops them with it.
     return 0

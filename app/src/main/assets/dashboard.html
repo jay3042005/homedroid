@@ -11147,7 +11147,8 @@ function drawRoot() {
     ${s.state === 'denied' && s.detail ? notice('bad', `<bdi class="mono" dir="ltr" translate="no">${esc(s.detail)}</bdi>`) : ''}
     ${notice('warn', esc(c.warn))}</div>`);
   const cards = Object.entries(s.features || {}).map(([id, f]) => {
-    const t = c.f[id] || {t: id, d: ''}, ui = ROOT_UI[id], fc = ui?.copy?.[rtLocale] || ui?.copy?.en || {};
+    const linuxAwake = id === 'keep-alive' && typeof document !== 'undefined' && document.documentElement?.dataset.platform === 'linux';
+    const t = linuxAwake ? linuxText().keepAwake : c.f[id] || {t: id, d: ''}, ui = linuxAwake ? null : ROOT_UI[id], fc = ui?.copy?.[rtLocale] || ui?.copy?.en || {};
     const last = rtLast(f.last, c, rtTime);
     return `<div class="card pad stack" data-root-feature="${esc(id)}"><div class="row" style="gap:12px;flex-wrap:wrap"><div class="grow" style="flex:1 1 180px"><h3 style="margin:0 0 2px">${esc(t.t)}</h3>
         <div class="hint">${esc(t.d)}</div></div>
@@ -12568,12 +12569,14 @@ const linuxCopy = {
     termIdle: 'Connect to open a shell as the phone\u2019s own user, or pick Alpine above for the module system.',
     fwPanel: 'On Linux every address follows these rules, the phone\u2019s own 127.0.0.1 too. Web site rules apply to web hosting, port 80 and port forwarding.',
     aiBuild: 'Install llama.cpp to run models on this phone. It is built here for this CPU, which takes a while; the phone stays usable meanwhile.',
+    keepAwake: {t: 'Stay awake while the server runs', d: 'Stops the phone from sleeping so modules keep answering, and tells the phone\u2019s sleep script through /run/homedroid/keep-awake. Off by default: it uses more battery.'},
     disksInfo: 'Mounted disks are in /media/homedroid and show up in Files and Backups as \u201cUSB disk \u2026\u201d: give a module a folder on one from its storage setting. They stay mounted while Homedroid restarts.'},
   'pt-BR': {storage: 'Pasta', storageTitle: 'Pasta: %1', storageText: 'Onde o %1 guarda %2 no telefone. Os arquivos existentes não são movidos. Deixe vazio para manter dentro do Homedroid.',
     storageField: 'Pasta no telefone', storageSave: 'Salvar', storageSaved: '%1 agora usa %2. Os arquivos existentes não foram movidos.', storageInside: 'dentro do Homedroid',
     termIdle: 'Conecte para abrir um shell com o usuário do telefone, ou escolha Alpine acima para o sistema dos módulos.',
     fwPanel: 'No Linux, todo endereço segue estas regras, inclusive o 127.0.0.1 do próprio telefone. As regras de sites valem para a hospedagem web, a porta 80 e o encaminhamento de portas.',
     aiBuild: 'Instale o llama.cpp para rodar modelos neste telefone. Ele é compilado aqui para este processador, o que leva um tempo; o telefone continua usável enquanto isso.',
+    keepAwake: {t: 'Ficar acordado com o servidor ligado', d: 'Impede o telefone de dormir para os módulos continuarem respondendo e avisa o script de suspensão do telefone por /run/homedroid/keep-awake. Desligado por padrão: gasta mais bateria.'},
     disksInfo: 'Os discos montados ficam em /media/homedroid e aparecem em Arquivos e Backups como \u201cUSB disk \u2026\u201d: escolha uma pasta em um deles na configuração de armazenamento de um módulo. Eles continuam montados quando o Homedroid reinicia.'},
 };
 const linuxText = () => linuxCopy[moduleConnectionLocale()] || linuxCopy.en;
