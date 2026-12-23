@@ -13,6 +13,8 @@ class Layout:
     # Generated module units: under /run, so a removed package leaves none behind and every
     # start of homedroidd writes them fresh from apps.json (like Supervisor's Specs).
     units: str = "/run/systemd/system"
+    # Run-time files: the start-order waits each unit reads before it starts.
+    run: str = "/run/homedroid"
 
     @property
     def alpine(self) -> str:
@@ -35,6 +37,10 @@ class Layout:
         return os.path.join(self.state, "env")
 
     @property
+    def waits_file(self) -> str:
+        return os.path.join(self.run, "waits.json")
+
+    @property
     def config(self) -> str:
         return os.path.join(self.state, "config.json")
 
@@ -54,4 +60,5 @@ class Layout:
             state=os.environ.get("HOMEDROID_STATE", Layout.state),
             assets=os.environ.get("HOMEDROID_ASSETS", Layout.assets),
             units=os.environ.get("HOMEDROID_UNITS", Layout.units),
+            run=os.environ.get("HOMEDROID_RUN", Layout.run),
         )

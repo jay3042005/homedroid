@@ -274,6 +274,7 @@ def status(metrics: Metrics, state_dir: str, version: str, node_id: str, node_na
         "ips": ipv4s(),
         "uptime": uptime,
         "running": True,
+        "platform": "linux",
         "version": version,
         "metrics": metrics.sample(),
         "node": {"id": node_id, "name": node_name},

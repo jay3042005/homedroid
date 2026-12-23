@@ -918,6 +918,8 @@ class UdpRelay:
                 data, addr = self.sock.recvfrom(65535)
             except OSError:
                 return
+            if self.closed or not addr:
+                return
             if not private_source(addr[0]) or not self.slots.acquire(blocking=False):
                 continue
             threading.Thread(target=self._one, args=(data, addr), daemon=True).start()

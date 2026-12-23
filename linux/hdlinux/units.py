@@ -14,6 +14,7 @@ from .catalog import App, Service
 from .layout import Layout
 
 UNIT_PREFIX = "homedroid-mod-"
+HOMEDROIDD = "/usr/bin/homedroidd"
 
 # Alpine.BASE_ENV in the app.
 BASE_ENV = {
@@ -141,6 +142,11 @@ def _unit_head(app: App, service: str) -> list[str]:
     ]
 
 
+def _wait(service: str) -> str:
+    # "+": outside the chroot and with full rights; waits for the modules this one starts after (startorder.py).
+    return f"ExecStartPre=+{HOMEDROIDD} --wait-for {service}"
+
+
 _RESTART = [
     "Restart=on-failure",
     "RestartSec=3s",
@@ -165,6 +171,7 @@ def alpine_unit(app: App, service: str, argv: list[str], env_file: str, binds: l
     ]
     for host, guest in binds:
         lines.append(f"BindPaths={host}:{guest}")
+    lines.append(_wait(service))
     lines.append("ExecStart=" + " ".join(systemd_quote(a) for a in argv))
     lines += _RESTART
     return "\n".join(lines) + "\n"
@@ -174,7 +181,9 @@ def podman_unit(app: App, service: str, image: str, run: list[str] | None, args:
                 binds: list[tuple[str, str]]) -> str:
     """A process in its container image, through podman on the host network (as the app shares the phone's)."""
     name = container_name(service)
-    cmd = ["/usr/bin/podman", "run", "--rm", "--replace", "--name", name, "--pull=never",
+    # --cgroups=split keeps the container inside this unit's cgroup (as quadlet does), so stopping the unit
+    # and any limit on it reach the container too.
+    cmd = ["/usr/bin/podman", "run", "--rm", "--replace", "--name", name, "--pull=never", "--cgroups=split",
            "--network=host", "--log-driver=passthrough", "--env-file", env_file]
     for host, guest in binds:
         cmd += ["--volume", f"{host}:{guest}"]
@@ -189,6 +198,7 @@ def podman_unit(app: App, service: str, image: str, run: list[str] | None, args:
     lines = _unit_head(app, service) + [
         "Type=exec",
         "KillMode=mixed",
+        _wait(service),
         "ExecStart=" + " ".join(systemd_quote(a) for a in cmd),
         "ExecStop=" + " ".join(systemd_quote(a) for a in ["/usr/bin/podman", "stop", "--ignore", "-t", "20", name]),
         "TimeoutStopSec=40s",

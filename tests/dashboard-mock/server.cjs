@@ -172,6 +172,14 @@ function createMockServer({log = console.warn, jobStepMs = 350, delayMs = 800, s
       a.startAfter = wanted;
       return ok;
     }
+    if (action === 'storage') {
+      // Homedroid for Linux (linux/hdlinux/modules.py): the library folder, shared by apps with the same storage key.
+      if (!a.def.storage) fail(400, `${a.def.name} has no library folder`);
+      const dir = b.dir == null ? null : String(b.dir).trim();
+      if (dir && (!dir.startsWith('/') || dir.split('/').includes('..') || dir === '/')) fail(400, 'Enter an absolute folder, like /srv/homedroid/media');
+      for (const x of p.apps) if (x === a || (a.def.storage.shared && x.def.storage?.shared === a.def.storage.shared)) x.storageDir = dir || null;
+      return ok;
+    }
     if (action === 'dismiss-setup-notice') {
       if (!a.installed) fail(409, `${a.def.name} isn't installed`);
       a.setupNoticeDismissed = true;

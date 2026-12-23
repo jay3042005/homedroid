@@ -250,7 +250,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.error(401, "Incorrect password")
             token = app.auth.new_session()
             secure = "; Secure" if (self.headers.get("Origin") or "").startswith("https://") else ""
-            return self.json({"ok": True, "role": "admin"},
+            return self.json({"ok": True, "role": "admin", "platform": "linux"},
                              headers={"Set-Cookie": f"{COOKIE}={token}; Max-Age={SESSION_S}; Path=/; HttpOnly; SameSite=Strict{secure}"})
         if not app.auth.valid(self.cookie()):
             b = self.bearer()
@@ -285,7 +285,7 @@ class Handler(BaseHTTPRequestHandler):
             app.auth.logout(self.cookie())
             return self.json({"ok": True}, headers={"Set-Cookie": f"{COOKIE}=; Max-Age=0; Path=/; HttpOnly; SameSite=Strict"})
         if method == "GET" and seg == ["session"]:
-            return self.json({"role": "admin"})
+            return self.json({"role": "admin", "platform": "linux"})
         if method == "GET" and seg == ["status"]:
             return self.json(app.status())
         if method == "GET" and seg == ["overview"]:
@@ -368,6 +368,25 @@ class Handler(BaseHTTPRequestHandler):
                 m.reconcile()
                 return None
             started = jobs.start(f"Clearing {app.name}", clear)
+        elif action == "start-after":
+            if not m.is_installed(app):
+                return self.error(409, f"{app.name} isn't installed")
+            if not isinstance(body.get("after"), list):
+                return self.error(400, "Choose the modules to start after")
+            err = m.set_start_after(app, body["after"])
+            if err:
+                return self.error(400, err)
+            threading.Thread(target=m.reconcile, daemon=True).start()
+            return self.ok()
+        elif action == "storage":
+            d = body.get("dir")
+            if d is not None and not isinstance(d, str):
+                return self.error(400, "dir is a folder path or null")
+            err = m.set_storage_dir(app, d.strip() if d else None)
+            if err:
+                return self.error(400, err)
+            threading.Thread(target=m.reconcile, daemon=True).start()
+            return self.ok()
         elif action in ("enable", "disable"):
             m.set_disabled(app.id, action == "disable")
             threading.Thread(target=m.reconcile, daemon=True).start()

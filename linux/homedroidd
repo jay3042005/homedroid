@@ -33,7 +33,11 @@ def main() -> int:
     ap.add_argument("--host", default=os.environ.get("HOMEDROID_HOST", "0.0.0.0"))
     ap.add_argument("--port", type=int, default=int(os.environ.get("HOMEDROID_PORT", "8800")))
     ap.add_argument("--version", action="version", version=VERSION)
+    ap.add_argument("--wait-for", metavar="SERVICE", help="wait for the modules SERVICE starts after (run by module units)")
     args = ap.parse_args()
+    if args.wait_for:
+        from hdlinux.startorder import wait_for
+        return wait_for(args.wait_for, Layout.from_env().waits_file)
     if os.geteuid() != 0:
         print("homedroidd: run as root (it manages systemd units and /sys)", file=sys.stderr)
         return 1

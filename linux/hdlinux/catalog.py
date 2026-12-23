@@ -61,6 +61,11 @@ class App:
             return [self.id]
         return [f"{self.id}-{s.name}" for s in self.services]
 
+    @property
+    def storage_key(self) -> str:
+        """Apps with the same "shared" value use one library folder (Jellyfin, qBittorrent, the media stack)."""
+        return self.storage_shared or self.id
+
     def supports(self, arch: str) -> bool:
         """Whether the app runs on registry architecture [arch] ("arm64", "amd64"); no list means all."""
         return not self.arches or arch in self.arches

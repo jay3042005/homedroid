@@ -29,29 +29,35 @@ FFMPEG_SHIM = "usr/local/lib/homedroid/ffmpeg"
 AUDIOBOOKSHELF_BOOTSTRAP = "audiobookshelf-bootstrap.cjs"
 
 # Jellyfin's catalog entry turns on V4L2 encoding, which the app maps to Android's MediaCodec.
-# On Linux V4L2 is real; a phone kernel without a V4L2 memory-to-memory encoder gets software
-# encoding instead of a failed transcode.
+# On Linux V4L2 is real, but only a video encoder will do: the C65's /dev/video0 is "mtk-jpeg-enc",
+# a JPEG encoder, and its camera nodes are no encoder at all. Without a video encoder the shim swaps
+# in software x264/x265 with a fast preset rather than let the transcode fail.
 FFMPEG_SHIM_TEXT = """#!/bin/sh
 # Written by homedroidd on every start; edits are overwritten.
-ff=/usr/lib/jellyfin-ffmpeg/ffmpeg
+ff=${HOMEDROID_FFMPEG:-/usr/lib/jellyfin-ffmpeg/ffmpeg}
 [ -x "$ff" ] || ff=/usr/bin/ffmpeg
 case " $* " in
 *_v4l2m2m*) ;;
 *) exec "$ff" "$@" ;;
 esac
 m2m=0
-for d in /sys/class/video4linux/video*; do
+for d in "${HOMEDROID_V4L2:-/sys/class/video4linux}"/video*; do
 	[ -e "$d/name" ] || continue
-	case "$(cat "$d/name")" in *[Ee]nc*) m2m=1 ;; esac
+	n=$(tr 'A-Z' 'a-z' < "$d/name")
+	case $n in
+	*jpeg* | *jpg* | *cam* | *isp*) ;;
+	*vcodec*enc* | *venc* | *h264*enc* | *hevc*enc* | *video*enc* | *vpu*enc* | *enc*) m2m=1 ;;
+	esac
 done
 [ $m2m = 1 ] && exec "$ff" "$@"
+# Jellyfin names no preset for a V4L2 encoder; software encoding on a phone needs the fastest one.
 for arg do
 	shift
 	case $arg in
-	h264_v4l2m2m) arg=libx264 ;;
-	hevc_v4l2m2m) arg=libx265 ;;
+	h264_v4l2m2m) set -- "$@" libx264 -preset veryfast ;;
+	hevc_v4l2m2m) set -- "$@" libx265 -preset veryfast ;;
+	*) set -- "$@" "$arg" ;;
 	esac
-	set -- "$@" "$arg"
 done
 exec "$ff" "$@"
 """

@@ -70,5 +70,39 @@ class AlpinePinTest(unittest.TestCase):
         self.assertEqual(argv[-3:], ["/bin/sh", "-c", "apk add jellyfin"])
 
 
+class FfmpegShimTest(unittest.TestCase):
+    """The C65 has only a JPEG encoder (mtk-jpeg-enc): Jellyfin's V4L2 encoding must fall back to software."""
+
+    def run_shim(self, devices, args):
+        import subprocess
+        with tempfile.TemporaryDirectory() as tmp:
+            shim, ff = os.path.join(tmp, "shim"), os.path.join(tmp, "ffmpeg")
+            with open(shim, "w") as fh:
+                fh.write(alpine.FFMPEG_SHIM_TEXT)
+            with open(ff, "w") as fh:
+                fh.write('#!/bin/sh\nfor a do printf "%s\\n" "$a"; done\n')
+            os.chmod(ff, 0o755)
+            v4l = os.path.join(tmp, "v4l")
+            for i, name in enumerate(devices):
+                os.makedirs(os.path.join(v4l, f"video{i}"))
+                with open(os.path.join(v4l, f"video{i}", "name"), "w") as fh:
+                    fh.write(name + "\n")
+            out = subprocess.run(["sh", shim, *args], capture_output=True, text=True,
+                                 env={"HOMEDROID_FFMPEG": ff, "HOMEDROID_V4L2": v4l, "PATH": "/usr/bin:/bin"})
+            return out.stdout.split("\n")[:-1]
+
+    def test_jpeg_encoder_is_not_a_video_encoder(self):
+        args = ["-i", "in.mkv", "-c:v", "h264_v4l2m2m", "-b:v", "2M", "out.ts"]
+        self.assertEqual(self.run_shim(["mtk-jpeg-enc", "mtk-camsv"], args),
+                         ["-i", "in.mkv", "-c:v", "libx264", "-preset", "veryfast", "-b:v", "2M", "out.ts"])
+
+    def test_real_video_encoder_is_used(self):
+        args = ["-c:v", "h264_v4l2m2m", "out.ts"]
+        self.assertEqual(self.run_shim(["mtk-vcodec-enc"], args), args)
+
+    def test_other_commands_pass_through(self):
+        self.assertEqual(self.run_shim([], ["-version"]), ["-version"])
+
+
 if __name__ == "__main__":
     unittest.main()

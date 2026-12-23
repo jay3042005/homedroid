@@ -7,13 +7,14 @@ does the supervising (restarts with a growing delay, logs in the journal).
 
 import json
 import os
+import re
 import secrets
 import shutil
 import subprocess
 import threading
 import time
 
-from . import catalog, logins, units
+from . import catalog, logins, startorder, units
 from .alpine import Alpine, registry_arch
 from .layout import Layout
 
@@ -85,6 +86,36 @@ class Jobs:
         return True
 
 
+def kernel_has_overlayfs(filesystems: str | None = None) -> bool:
+    if filesystems is None:
+        try:
+            with open("/proc/filesystems", encoding="utf-8") as f:
+                filesystems = f.read()
+        except OSError:
+            return True
+    return any(line.split()[-1:] == ["overlay"] for line in filesystems.splitlines())
+
+
+def storage_conf_uses_fuse(text: str) -> bool:
+    """Whether a containers storage.conf sends podman's overlay driver through fuse-overlayfs."""
+    return bool(re.search(r'^\s*mount_program\s*=\s*"[^"]*fuse-overlayfs"', text, re.M))
+
+
+def podman_storage_problem(filesystems: str | None = None, conf_paths=("/etc/containers/storage.conf",)) -> str | None:
+    """What to do when podman can't store images on this kernel; None when it can. Never edits storage.conf."""
+    if kernel_has_overlayfs(filesystems):
+        return None
+    for p in conf_paths:
+        try:
+            with open(p, encoding="utf-8") as f:
+                if storage_conf_uses_fuse(f.read()):
+                    return None if shutil.which("fuse-overlayfs") else "fuse-overlayfs is set in storage.conf but not installed (pacman -S fuse-overlayfs)"
+        except OSError:
+            continue
+    return ("This kernel has no overlayfs, so podman needs fuse-overlayfs: install it (pacman -S fuse-overlayfs) and set "
+            'mount_program = "/usr/bin/fuse-overlayfs" under [storage.options.overlay] in /etc/containers/storage.conf')
+
+
 def systemctl(*args: str, timeout: int = 60) -> tuple[int, str]:
     try:
         p = subprocess.run(["systemctl", *args], capture_output=True, text=True, timeout=timeout)
@@ -138,6 +169,29 @@ def aggregate(states: list[str | None]) -> str:
 
 
 LOG_NOTICE_S = 30
+
+# Folders a library may never be put in: the system's own, and Homedroid's state (the rootfs, the logins).
+FORBIDDEN_STORAGE = ["/bin", "/boot", "/dev", "/etc", "/lib", "/lib64", "/proc", "/run", "/sbin", "/sys", "/usr",
+                     "/var/lib/pacman", "/var/cache/pacman"]
+
+
+def check_storage_dir(path: str, layout: Layout) -> str | None:
+    """Why [path] can't be a library folder, or None. Absolute, no "..", not the root, not a system or state folder."""
+    if not path.startswith("/") or "\x00" in path or len(path) > 300:
+        return "Enter an absolute folder, like /srv/homedroid/media"
+    if ".." in path.split("/"):
+        return "The folder can't contain .."
+    norm = os.path.normpath(path)
+    real = os.path.realpath(norm)
+    if norm == "/" or real == "/":
+        return "Choose a folder, not the whole file system"
+    for p in (norm, real):
+        for bad in FORBIDDEN_STORAGE + [layout.state]:
+            if p == bad or p.startswith(bad + "/"):
+                return f"{bad} belongs to the system; choose another folder"
+    if os.path.exists(real) and not os.path.isdir(real):
+        return f"{norm} is a file, not a folder"
+    return None
 
 # Built-in modules: on Linux these are the distribution's own services, switched with systemctl.
 CORE = [
@@ -208,7 +262,42 @@ class Modules:
     def specs(self, app: catalog.App) -> list[units.UnitSpec]:
         needs = any("{{secret}}" in v for v in app.env.values()) or any(
             "{{secret}}" in v for s in app.services for v in s.env.values())
-        return units.specs(app, self.layout, self.secret(app) if needs else None)
+        return units.specs(app, self.layout, self.secret(app) if needs else None, self.storage_dir(app))
+
+    # ---- library folders (Config.storageDir in the app) ------------------------------------------
+
+    def storage_dir(self, app: catalog.App) -> str | None:
+        """The folder the owner chose for [app]'s library, shared by apps with the same storage key; None: inside the app."""
+        if not app.storage_path:
+            return None
+        return self.config.get("storage", {}).get(app.storage_key)
+
+    def sharing(self, app: catalog.App) -> list[catalog.App]:
+        if not app.storage_shared:
+            return []
+        return [a for a in self.installed() if a.id != app.id and a.storage_key == app.storage_key]
+
+    def set_storage_dir(self, app: catalog.App, path: str | None) -> str | None:
+        """Saves the library folder for [app] (and the apps sharing it); existing files are not moved. Error text or None."""
+        if not app.storage_path:
+            return f"{app.name} has no library folder"
+        if path:
+            err = check_storage_dir(path, self.layout)
+            if err:
+                return err
+            os.makedirs(path, mode=0o755, exist_ok=True)
+        storage = dict(self.config.get("storage", {}))
+        if path:
+            storage[app.storage_key] = os.path.normpath(path)
+        else:
+            storage.pop(app.storage_key, None)
+        self.config.set("storage", storage)
+        return None
+
+    def install_binds(self, app: catalog.App) -> list[tuple[str, str]]:
+        """The library folder for install and update scripts, so they write into it as the process will."""
+        d = self.storage_dir(app)
+        return [(d, app.storage_path)] if d and app.storage_path and not app.services else []
 
     # ---- holds (thermal guard) -------------------------------------------------------------------
 
@@ -279,6 +368,7 @@ class Modules:
                 reload = True
             if reload:
                 systemctl("daemon-reload")
+            self._write_waits(want)
             states = unit_states(list(want))
             restart = [n for n in changed if states.get(n, (None, 0))[0] is not None]
             start = [n for n in want if n not in restart and states.get(n, (None, 0))[0] is None]
@@ -296,6 +386,41 @@ class Modules:
         a = self.app(app_id)
         return a is not None and self.is_installed(a) and app_id not in self.disabled()
 
+    # ---- start order ----------------------------------------------------------------------------
+
+    def start_after(self, app_id: str) -> list[str]:
+        return list(self.config.get("startAfter", {}).get(app_id, []))
+
+    def set_start_after(self, app: catalog.App, wanted) -> str | None:
+        known = {a.id for a in self.catalog}
+        lst, problem, culprit = startorder.check(app.id, wanted, known, {a.id: a.after for a in self.catalog},
+                                                 self.config.get("startAfter", {}))
+        name = lambda i: (self.app(i).name if self.app(i) else i)
+        if problem == "self":
+            return f"{app.name} can't start after itself"
+        if problem == "unknown":
+            return f"No module {culprit}"
+        if problem == "cycle":
+            return f"{name(culprit)} already starts after {app.name}, directly or through other modules"
+        sa = dict(self.config.get("startAfter", {}))
+        if lst:
+            sa[app.id] = lst
+        else:
+            sa.pop(app.id, None)
+        self.config.set("startAfter", sa)
+        return None
+
+    def _write_waits(self, want: dict) -> None:
+        running = {a.id: [s.service for s in self.specs(a)] for a in self.installed()
+                   if any(units.unit_name(n) in want for n in a.service_names)}
+        known = {a.id for a in self.catalog}
+        edges = startorder.effective({a.id: a.after for a in self.catalog}, self.config.get("startAfter", {}), known)
+        data = startorder.waits(edges, running, {a.id: a.port for a in self.catalog})
+        try:
+            startorder.write_waits(self.layout.waits_file, data)
+        except OSError:
+            pass
+
     def stop_all(self) -> None:
         names = [n for n in os.listdir(self.layout.units) if n.startswith(units.UNIT_PREFIX)] if os.path.isdir(self.layout.units) else []
         if names:
@@ -308,6 +433,9 @@ class Modules:
             return
         if not shutil.which("podman"):
             raise RuntimeError(f"{app.name} runs from container images: install podman first (pacman -S podman)")
+        problem = podman_storage_problem()
+        if problem:
+            raise RuntimeError(problem)
         for ref in app.images.values():
             self.jobs.line(f"Pulling {ref}")
             p = subprocess.Popen(["podman", "pull", "--arch", self.arch, ref], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -324,7 +452,7 @@ class Modules:
         self.jobs.line(f"==> Installing {app.name}")
         self.alpine.ensure(self.jobs.line)
         self._pull(app)
-        rc = self.alpine.run(app.install, self.jobs.line, env={"HOMEDROID_JOB": "1"})
+        rc = self.alpine.run(app.install, self.jobs.line, env={"HOMEDROID_JOB": "1"}, binds=self.install_binds(app))
         if rc != 0:
             return f"install script exited with {rc}"
         open(os.path.join(self.layout.markers, app.id), "w").close()
@@ -341,7 +469,7 @@ class Modules:
         self._pull(app)
         if app.update_kind in ("stamp", "pypi", "manual"):
             # These install scripts are written to update in place (see AGENTS.md: stamp/pypi drivers).
-            rc = self.alpine.run(app.install, self.jobs.line, env={"HOMEDROID_JOB": "1"})
+            rc = self.alpine.run(app.install, self.jobs.line, env={"HOMEDROID_JOB": "1"}, binds=self.install_binds(app))
             if rc != 0:
                 return f"install script exited with {rc}"
         names = [s.name for s in self.specs(app)]
@@ -469,8 +597,9 @@ class Modules:
             o = {"id": app.id, "name": app.name, "description": app.description, "port": app.port,
                  "openable": app.openable, "size": app.size, "kind": "app", "installed": inst,
                  "enabled": inst and app.id not in off, "hasConnection": inst and app.has_connection,
-                 "storageLabel": app.storage_label, "storageDir": None, "sharedWith": [],
-                 "setupNotice": False, "startAfterCatalog": app.after, "startAfterUser": [],
+                 "storageLabel": app.storage_label, "storageDir": self.storage_dir(app),
+                 "sharedWith": [a.name for a in self.sharing(app)],
+                 "setupNotice": False, "startAfterCatalog": app.after, "startAfterUser": self.start_after(app.id),
                  "services": app.service_names}
             if not app.supports(self.arch):
                 o["unavailable"] = f"Not available for {self.arch}"

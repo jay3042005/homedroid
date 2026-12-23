@@ -11,6 +11,7 @@ makedepends=('git')
 depends=('python' 'systemd' 'iproute2' 'iputils' 'tar' 'util-linux')
 optdepends=(
   'podman: modules that run from container images (Immich, n8n, Audiobookshelf and others)'
+  'fuse-overlayfs: podman image storage on kernels without overlayfs (the C65 needs it)'
   'networkmanager: Wi-Fi watchdog restarts Wi-Fi through nmcli'
   'iwd: Wi-Fi watchdog restarts Wi-Fi through iwctl when NetworkManager is absent'
   'openssh: the SSH & SFTP built-in module'
