@@ -11,7 +11,7 @@ import threading
 sys.path.insert(0, os.environ.get("HOMEDROID_LIB", "/usr/lib/homedroid"))
 
 from hdlinux import VERSION  # noqa: E402
-from hdlinux.features import ChargeCurrent, Root, Store, ThermalGuard, WifiWatchdog, Zram  # noqa: E402
+from hdlinux.features import ChargeCurrent, Ports, Root, Store, ThermalGuard, WifiWatchdog, Zram  # noqa: E402
 from hdlinux.layout import Layout  # noqa: E402
 from hdlinux.modules import Config, Jobs, Modules  # noqa: E402
 from hdlinux.server import App, serve  # noqa: E402
@@ -51,7 +51,9 @@ def main() -> int:
         jobs.line(line)
 
     store = Store(os.path.join(layout.state, "root-features.json"))
-    root = Root(config, [ChargeCurrent(store), ThermalGuard(store, modules, log), WifiWatchdog(store, log), Zram(store)])
+    ports = Ports(store, log, args.port, lambda: modules.app_enabled("adguard"))
+    modules.after_reconcile.append(ports.refresh)
+    root = Root(config, [ports, ChargeCurrent(store), ThermalGuard(store, modules, log), WifiWatchdog(store, log), Zram(store)])
 
     app = App(layout, config, modules, root, jobs)
     httpd = serve(app, args.host, args.port)

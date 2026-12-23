@@ -160,6 +160,8 @@ class Modules:
             self.resources = {}
         self.arch = registry_arch()
         self.holds: dict[str, set[str]] = {}
+        # Called after every reconcile (the ports feature follows AdGuard Home being on or off).
+        self.after_reconcile: list = []
         self.lock = threading.RLock()
         for d in (layout.markers, layout.appdata, layout.envdir):
             os.makedirs(d, exist_ok=True)
@@ -280,6 +282,15 @@ class Modules:
                 systemctl("restart", "--no-block", *restart)
             if start:
                 systemctl("start", "--no-block", *start)
+        for hook in self.after_reconcile:
+            try:
+                hook()
+            except Exception:
+                pass
+
+    def app_enabled(self, app_id: str) -> bool:
+        a = self.app(app_id)
+        return a is not None and self.is_installed(a) and app_id not in self.disabled()
 
     def stop_all(self) -> None:
         names = [n for n in os.listdir(self.layout.units) if n.startswith(units.UNIT_PREFIX)] if os.path.isdir(self.layout.units) else []

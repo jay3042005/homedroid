@@ -146,5 +146,47 @@ class RootTest(unittest.TestCase):
             self.assertEqual(out["state"], "granted")
 
 
+class PortsTest(unittest.TestCase):
+    def test_validate(self):
+        self.assertEqual(f.ports_validate({"dns": True}, {}), {"http": True, "https": False, "dns": True})
+        with self.assertRaises(f.Invalid):
+            f.ports_validate({"dns": "yes"}, {})
+        with self.assertRaises(f.Invalid):
+            f.ports_validate({"ssh": True}, {})
+
+    def test_plan(self):
+        maps, skipped = f.ports_plan({"http": True, "https": True, "dns": True}, 8800, None, 1053)
+        self.assertEqual(maps, [("tcp", 80, 8800), ("udp", 53, 1053), ("tcp", 53, 1053)])
+        self.assertEqual(skipped, [{"key": "https", "reason": "no_https"}])
+        maps, skipped = f.ports_plan({"http": False, "https": False, "dns": True}, 8800, None, None)
+        self.assertEqual((maps, skipped), ([], [{"key": "dns", "reason": "dns_off"}]))
+
+    def test_script_only_touches_its_own_chain_and_private_sources(self):
+        s = f.ports_apply_script([("udp", 53, 1053)])
+        self.assertIn("-I PREROUTING 1 -j HD_PORTS", s)
+        self.assertIn("-s 10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16 $L -p udp --dport 53 -j REDIRECT --to-ports 1053", s)
+        self.assertIn("-s fc00::/7,fe80::/10", s)
+        self.assertIn("-i lo -j RETURN", s)
+        for line in s.splitlines():
+            if " -A " in line or " -F " in line or " -N " in line:
+                self.assertIn("HD_PORTS", line)
+        self.assertIn("-X HD_PORTS", f.ports_revert_script())
+
+    def test_listening(self):
+        with tempfile.TemporaryDirectory() as root:
+            os.makedirs(os.path.join(root, "proc/net"))
+            with open(os.path.join(root, "proc/net/tcp"), "w") as fh:
+                fh.write("  sl  local_address rem_address   st\n"
+                         "   0: 00000000:1F90 00000000:0000 0A 00000000:00000000\n"
+                         "   1: 0100007F:2260 0100007F:9C40 01 00000000:00000000\n")
+            self.assertTrue(f.listening_tcp(8080, root))
+            self.assertFalse(f.listening_tcp(8800, root))  # established, not listening
+
+    def test_port_80_falls_back_to_the_dashboard(self):
+        with tempfile.TemporaryDirectory() as root:
+            p = f.Ports(None, lambda _: None, 8800, lambda: True, root=root)
+            self.assertEqual(p.targets(), (8800, None, 1053))
+
+
 if __name__ == "__main__":
     unittest.main()

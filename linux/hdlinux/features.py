@@ -747,6 +747,212 @@ class Zram(Feature):
         return OK if self.scan()["present"] else unsupported("This phone has no zram device")
 
 
+# ---- standard ports 80, 443 and 53 (RootPortsCore) -----------------------------------------------
+#
+# homedroidd and every module run as root on Linux, so a module could bind a low port itself. The
+# ports stay redirects anyway, as in the app: AdGuard Home keeps the 1053 its catalog entry writes
+# (an existing install's own settings are never edited), systemd-resolved's stub on 127.0.0.53:53
+# never clashes with it, and only private addresses are redirected, so a public address can't reach
+# DNS on 53 through the phone.
+
+PORTS_CHAIN = "HD_PORTS"
+HTTP, HTTPS, DNS = 80, 443, 53
+WEB_PORT = 8080       # the web server's port in the app (Caddy); used when something listens there
+DNS_PORT = 1053       # AdGuard Home's DNS port in apps.json (Tailscale.DNS_PORT in the app)
+PORTS_RECHECK_S = 60
+PORTS_EXCLUDED = ["lo", "tailscale0", "p2p+", "rndis+", "usb+", "ncm+", "ap+", "swlan+", "bt-pan", "podman+", "veth+"]
+SOURCES_V4 = "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16"
+SOURCES_V6 = "fc00::/7,fe80::/10"
+
+
+def ports_defaults() -> dict:
+    return {"http": True, "https": False, "dns": False}
+
+
+def ports_parse(j: dict) -> dict:
+    d = ports_defaults()
+    return {k: j[k] if isinstance(j.get(k), bool) else d[k] for k in d}
+
+
+def ports_validate(posted: dict, current: dict) -> dict:
+    for k, v in posted.items():
+        if k not in ("http", "https", "dns"):
+            raise Invalid("invalid", f'Unknown setting "{str(k)[:40]}"')
+        if not isinstance(v, bool):
+            raise Invalid("invalid", f'"{k}" must be true or false')
+    return {**ports_parse(current), **posted}
+
+
+def ports_plan(s: dict, web: int | None, https: int | None, dns: int | None) -> tuple[list[tuple[str, int, int]], list[dict]]:
+    """(mappings as (proto, from, to), skipped) for the settings and the ports that have a listener."""
+    maps, skipped = [], []
+    if s["http"]:
+        if web:
+            maps.append(("tcp", HTTP, web))
+        else:
+            skipped.append({"key": "http", "reason": "web_off"})
+    if s["https"]:
+        if https:
+            maps.append(("tcp", HTTPS, https))
+        else:
+            skipped.append({"key": "https", "reason": "no_https"})
+    if s["dns"]:
+        if dns:
+            maps += [("udp", DNS, dns), ("tcp", DNS, dns)]
+        else:
+            skipped.append({"key": "dns", "reason": "dns_off"})
+    return maps, skipped
+
+
+def _ports_family(v4: str, v6: str, sources4: str, sources6: str, maps) -> str:
+    def fam(fn: str, binary: str, sources: str) -> str:
+        returns = "\n".join(f"$t -A {PORTS_CHAIN} -i {i} -j RETURN" for i in PORTS_EXCLUDED)
+        rules = "\n".join(f"$t -A {PORTS_CHAIN} -s {sources} $L -p {p} --dport {a} -j REDIRECT --to-ports {b}" for p, a, b in maps)
+        return (f"{fn}() (\nset -e\nt='{binary} -w -t nat'\n"
+                f"$t -N {PORTS_CHAIN} 2>/dev/null || true\n$t -F {PORTS_CHAIN}\n"
+                "# Only packets addressed to the phone are redirected, never ones it forwards.\n"
+                f'L=""\nif $t -A {PORTS_CHAIN} -m addrtype --dst-type LOCAL -j RETURN 2>/dev/null; then '
+                f'$t -D {PORTS_CHAIN} -m addrtype --dst-type LOCAL -j RETURN; L="-m addrtype --dst-type LOCAL"; fi\n'
+                f"{returns}\n{rules}\n$t -C PREROUTING -j {PORTS_CHAIN} 2>/dev/null || $t -I PREROUTING 1 -j {PORTS_CHAIN}\n)\n")
+    return (fam("fam4", v4, sources4) + fam("fam6", v6, sources6) +
+            "fam4 || exit 1\nfam6 || echo 'IPv6 NAT is not available, only IPv4 was mapped'\nexit 0\n")
+
+
+def ports_apply_script(maps, v4: str = "iptables", v6: str = "ip6tables") -> str:
+    """Flushes and refills our own chain, hooked once from PREROUTING; no other chain is edited."""
+    return _ports_family(v4, v6, SOURCES_V4, SOURCES_V6, maps)
+
+
+def ports_revert_script(v4: str = "iptables", v6: str = "ip6tables") -> str:
+    return "\n".join(
+        f"t='{b} -w -t nat'\nwhile $t -D PREROUTING -j {PORTS_CHAIN} 2>/dev/null; do :; done\n"
+        f"$t -F {PORTS_CHAIN} 2>/dev/null\n$t -X {PORTS_CHAIN} 2>/dev/null" for b in (v4, v6)) + "\nexit 0\n"
+
+
+def listening_tcp(port: int, root: str = "/") -> bool:
+    """Whether anything listens on TCP [port], from /proc/net/tcp and tcp6 (state 0A), without connecting."""
+    want = f":{port:04X}"
+    for name in ("proc/net/tcp", "proc/net/tcp6"):
+        text = _read(os.path.join(root, name)) or ""
+        for line in text.splitlines()[1:]:
+            f = line.split()
+            if len(f) > 3 and f[1].endswith(want) and f[3] == "0A":
+                return True
+    return False
+
+
+class Ports(Feature):
+    """Port 80 to the web server on 8080 when one runs, else to the dashboard; 53 to AdGuard Home's 1053."""
+    id = "ports"
+
+    def __init__(self, store, log, dashboard_port: int, adguard_on, root: str = "/"):
+        super().__init__(store)
+        self.log, self.dashboard_port, self.adguard_on, self.root = log, dashboard_port, adguard_on, root
+        self.applied = None
+        self.shown = None
+        self.backend = None
+        self.settings_now = None
+        self.lock = threading.Lock()
+        self.stop_event = threading.Event()
+        self.thread = None
+
+    def settings(self, posted, current):
+        return ports_validate(posted, current)
+
+    def targets(self) -> tuple[int | None, int | None, int | None]:
+        web = WEB_PORT if listening_tcp(WEB_PORT, self.root) else self.dashboard_port
+        return web, None, DNS_PORT if self.adguard_on() else None
+
+    def _sh(self, script: str) -> tuple[int, str]:
+        return _run(["sh", "-c", script], timeout=30)
+
+    def _backends(self) -> list[tuple[str, str]]:
+        out = []
+        if shutil.which("iptables"):
+            out.append(("iptables", "ip6tables"))
+        if shutil.which("iptables-legacy"):
+            out.append(("iptables-legacy", "ip6tables-legacy"))
+        return out
+
+    def _hooked(self) -> bool:
+        if not self.backend:
+            return False
+        return self._sh(f"{self.backend[0]} -w -t nat -C PREROUTING -j {PORTS_CHAIN}")[0] == 0
+
+    def _apply(self, settings) -> Outcome:
+        with self.lock:
+            maps, skipped = ports_plan(ports_parse(settings), *self.targets())
+            self.shown = (maps, skipped)
+            note = unsupported("; ".join({"web_off": "port 80: nothing to send it to", "no_https": "port 443: no HTTPS listener",
+                                          "dns_off": "port 53: AdGuard Home isn't installed or is switched off"}[x["reason"]]
+                                         for x in skipped)) if skipped else OK
+            if self.applied is not None and self.applied == maps and (not maps or self._hooked()):
+                return note
+            backends = self._backends()
+            if not backends:
+                return unsupported("iptables isn't installed (pacman -S iptables-nft)")
+            last = ""
+            for v4, v6 in ([self.backend] if self.backend else []) + [b for b in backends if b != self.backend]:
+                rc, out = self._sh(ports_apply_script(maps, v4, v6) if maps else ports_revert_script(v4, v6))
+                if rc == 0:
+                    if self.backend and self.backend != (v4, v6):
+                        self._sh(ports_revert_script(*self.backend))
+                    self.backend, self.applied = (v4, v6), maps
+                    # Remembered so a revert after a restart touches only this backend: listing the
+                    # other one would create its tables as a side effect.
+                    self.store.set(self.id, {"backend": [v4, v6]})
+                    if maps:
+                        self.log("Ports: " + ", ".join(f"{a}/{p} to {b}" for p, a, b in maps) + f" ({v4})")
+                    return note
+                last = out.strip().splitlines()[-1] if out.strip() else f"{v4} exited with {rc}"
+            self.applied = None
+            return failed(last)
+
+    def _loop(self):
+        # Follows what's running: a web server on 8080 or AdGuard Home switched on or off.
+        while not self.stop_event.wait(PORTS_RECHECK_S):
+            if self.settings_now is not None:
+                try:
+                    self._apply(self.settings_now)
+                except Exception as e:
+                    self.log(f"Ports: {e}")
+
+    def apply(self, settings):
+        self.settings_now = settings
+        o = self._apply(settings)
+        if self.thread is None or not self.thread.is_alive():
+            self.stop_event.clear()
+            self.thread = threading.Thread(target=self._loop, name="ports", daemon=True)
+            self.thread.start()
+        return o
+
+    def refresh(self) -> None:
+        """Called after a module change, so the mapping follows at once instead of within a minute."""
+        if self.settings_now is not None:
+            threading.Thread(target=self._apply, args=(self.settings_now,), daemon=True).start()
+
+    def revert(self, settings):
+        self.stop_event.set()
+        self.settings_now = None
+        with self.lock:
+            saved = (self.store.get(self.id) or {}).get("backend")
+            backend = self.backend or (tuple(saved) if saved else None) or next(iter(self._backends()), None)
+            rc = 0
+            if backend:
+                rc, _ = self._sh(ports_revert_script(*backend))
+            self.applied = self.shown = self.backend = None
+            self.store.set(self.id, {})
+        return OK if rc == 0 else failed("Could not remove the port rules")
+
+    def stop(self):
+        self.stop_event.set()
+
+    def status(self, settings):
+        maps, skipped = self.shown or ([], [])
+        return {"mappings": [{"proto": p, "from": a, "to": b} for p, a, b in maps], "skipped": skipped,
+                "applied": bool(self.applied), "https": False, "backend": self.backend[0] if self.backend else None}
+
+
 # ---- the /api/root switchboard (Root.kt) ----------------------------------------------------------
 
 class Store:
