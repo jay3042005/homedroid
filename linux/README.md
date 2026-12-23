@@ -20,11 +20,12 @@ server sends one) and stays the reference: this version reads the app's own `das
 | `{{secret}}`, `@data`, `@storage`, `@helpers` binds | resolved the same way, under `/var/lib/homedroid`; env files are root-only (0600) |
 | FFmpeg shim to Android MediaCodec | a shim that uses a real V4L2 encoder when the kernel has one, software x264/x265 otherwise |
 | Root features through `su` | direct writes to `/sys` and `/proc` (homedroidd is root) |
-| Standard ports (80, 443, 53) | the same `HD_PORTS` nat chain, through `iptables` (nft) or `iptables-legacy`; private sources only |
+| Standard ports (80, 443, 53) through iptables nat | homedroidd listens on 80 and 53 itself and relays to the real server; private sources only (the C65's kernel has no NAT) |
 | Charge current limit | same MediaTek controls (`constant_charge_current_max`, `chg1_current`), same decimal/hex detection and restore |
 | Thermal guard | battery temperature from `/sys/class/power_supply/battery/temp`; pauses modules by stopping their units |
 | Wi-Fi watchdog | `ip` + `ping` probe; restarts Wi-Fi with `nmcli`, else `iwctl`, else `ip link` |
 | zram | `/sys/block/zram0` + `mkswap`/`swapon`, swappiness in `/proc/sys/vm` |
+| Generated module logins on the card | the same masked notice and Connection button; `/api/modules/<id>/notice` and `/connection` read the files in the rootfs or appdata |
 | SSH, Tailscale built-ins | the distribution's `sshd.service` and `tailscaled.service`, switched from the dashboard |
 
 ## Install on the phone
@@ -44,29 +45,32 @@ Audiobookshelf, Seerr and others), `networkmanager` or `iwd` for the Wi-Fi watch
 ## Root access and ports 80 and 53
 
 homedroidd runs as full root (no `User=`, no capability limits), and so does every module: Alpine
-modules run as root in their chroot, image modules in rootful podman. Nothing stops a module from
-binding a low port itself.
+modules run as root in their chroot, image modules in rootful podman.
 
-Ports 80 and 53 still come from the Root page's **Standard ports** card, as on Android, because that
-keeps three things right: AdGuard Home keeps the DNS port 1053 that existing installs already have,
-systemd-resolved's own stub on 127.0.0.53:53 never clashes with it, and only devices with private
-addresses (10/8, 172.16/12, 192.168/16, 169.254/16, fc00::/7, fe80::/10) are redirected, so the
-phone never answers DNS for the internet.
+The C65's kernel has no nf_tables and no iptables nat table, so the app's redirects can't work
+there. Instead homedroidd listens on the low ports itself and relays to the real server:
 
-- **Port 80** goes to a web server on 8080 when one is running, otherwise to the dashboard, so
-  `http://<phone-ip>/` opens Homedroid. On by default once the card is switched on.
-- **Port 53** (UDP and TCP) goes to AdGuard Home on 1053 while it's installed and on. Off by default.
+- **Port 80** (TCP, IPv4 and IPv6) goes to a web server on 8080 when one is running, otherwise to the
+  dashboard, so `http://<phone-ip>/` opens Homedroid.
+- **Port 53** (UDP and TCP) goes to AdGuard Home on 1053 while it's installed and on. It listens only
+  on the phone's private addresses (192.168.x.x, 10.x, 172.16-31.x, IPv6 ULA), so systemd-resolved
+  keeps 127.0.0.53:53 and nothing clashes. A new DHCP address is picked up within a minute.
 - **Port 443** stays off: there is no HTTPS listener yet.
 
-Turn the card on and tick the ports you want; turn it off to remove every rule. The mapping follows
-AdGuard Home and the 8080 web server within a minute, and is set again after a restart. It needs
-`iptables` (`pacman -S iptables-nft`). If you run your own firewall with a strict INPUT policy, allow
-8800 and 1053 from your network, since the redirected packets arrive on those ports.
+Only clients with private addresses are served; the phone's public IPv6 addresses never answer DNS.
+AdGuard Home's own settings are not changed. One difference from the app: AdGuard Home sees DNS
+queries that came through port 53 as coming from the phone itself, so its per-client statistics
+show one client. Devices that use port 1053 directly still show up one by one.
+
+Switch it on from the Root page's **Standard ports** card and tick the ports you want (53 starts
+unticked); switching the card off closes the ports.
 
 ## What works in this version
 
 - Dashboard login, Overview (battery, temperatures, RAM, storage, CPU and network rates from `/proc`), Modules.
 - Installing, updating, removing, clearing, turning on and off every catalog module; Alpine and podman modules.
+- Generated logins: the module card's Connection button shows them, as in the app (AdGuard Home, Syncthing,
+  qBittorrent, aria2, Stalwart through the notice; Mosquitto, the media stack, filex, n8n and others through connection details).
 - Service logs (from the journal) and restarts.
 - Root page: standard ports, charge current limit, thermal guard, Wi-Fi watchdog and zram, with the app's own settings and checks.
 - Layout preferences (`/api/ui/prefs`).
@@ -85,12 +89,15 @@ They check unit generation for every module in `apps.json`, the root feature log
 readers against a fake `/sys`, that the pinned Alpine release matches `AlpineBranchCore.kt`, and the
 API end to end on a temporary state folder. They don't start real units: that needs the phone.
 
-## Assumptions about the C65's Arch install (please confirm)
+## The C65 as measured (Dec 23)
 
-- aarch64 userland on a kernel with the MediaTek downstream power supply driver, so the battery is
-  `/sys/class/power_supply/battery` with `capacity`, `status` and `temp` (tenths of a degree), and a
-  charge control at one of the paths above.
-- CPU temperature in a thermal zone named like `mtktscpu`.
-- Wi-Fi is `wlan0`, managed by NetworkManager or iwd.
-- The kernel has zram, namespaces and cgroups enough for systemd's `RootDirectory=` and for podman.
-- Arch Linux ARM's systemd is new enough for `RestartSteps=` (254 or later).
+- Xiaomi POCO C65 (`gust`), MT6768/MT6769V Helio G85, 6x A55 + 2x A75, Mali-G52 on panfrost.
+- Mainline kernel 7.4-rc7 (own build), Arch Linux ARM, systemd 262, Python 3.14, podman 6.2 with crun, cgroup v2.
+- Battery `/sys/class/power_supply/mt6358-battery` (`temp` in tenths of a degree); the charger is
+  `bq25890-charger-0`, whose own `temp` is not the battery. `device.py` reads the battery.
+- CPU temperatures in `a55-cluster-thermal`, `a75-cluster-thermal`, `cci-thermal`, `soc-thermal`.
+- `wlan0` with NetworkManager, DHCP IPv4 plus public IPv6 addresses; systemd-resolved on 127.0.0.53:53.
+- The kernel lacks overlayfs (podman needs `fuse-overlayfs`), nf_tables, the iptables nat table and
+  REDIRECT, PSI, and a V4L2 H.264/HEVC encoder (`/dev/video0` is the JPEG encoder).
+- Charging is held by the phone's own `charge-guard.service`, and zram by `zram-generator`: leave the
+  Root page's charge current and zram cards off on this phone.

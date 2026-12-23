@@ -321,6 +321,8 @@ class Handler(BaseHTTPRequestHandler):
         if method == "POST" and seg == ["server", "restart"]:
             threading.Thread(target=m.reconcile, daemon=True).start()
             return self.ok()
+        if method == "GET" and len(seg) == 3 and seg[0] == "modules" and seg[2] in ("connection", "notice"):
+            return self.module_login(seg[1], seg[2])
         if method == "POST" and len(seg) == 3 and seg[0] == "modules":
             return self.module_action(seg[1], seg[2])
         if method == "GET" and seg == ["update"]:
@@ -373,6 +375,24 @@ class Handler(BaseHTTPRequestHandler):
         else:
             return self.error(400, f"Not available on the Linux version yet: {action}")
         return self.ok() if started else self.error(409, "another install is running")
+
+    def module_login(self, app_id: str, kind: str):
+        """The real generated login behind a card's Connection button; never cached by the browser."""
+        m = self.app.modules
+        app = m.app(app_id)
+        if app is None or not m.is_installed(app):
+            return self.error(404, "No login details for this module")
+        if kind == "connection":
+            c = m.connection(app)
+            if c is None:
+                return self.error(404, "No module connection details" if not app.connection_user else "Default credentials are unavailable")
+            return self.json(c)
+        if not app.notice_fields or app.id in m.disabled():
+            return self.error(404, "No login details for this module")
+        text = m.file_notice(app)
+        if text is None:
+            return self.error(404, "The login has not been generated yet")
+        return self.json({"notice": text})
 
     def logs(self, service: str):
         try:

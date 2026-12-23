@@ -1,5 +1,8 @@
+import json
 import os
+import socket
 import tempfile
+import threading
 import unittest
 
 from hdlinux import features as f
@@ -161,16 +164,22 @@ class PortsTest(unittest.TestCase):
         maps, skipped = f.ports_plan({"http": False, "https": False, "dns": True}, 8800, None, None)
         self.assertEqual((maps, skipped), ([], [{"key": "dns", "reason": "dns_off"}]))
 
-    def test_script_only_touches_its_own_chain_and_private_sources(self):
-        s = f.ports_apply_script([("udp", 53, 1053)])
-        self.assertIn("-I PREROUTING 1 -j HD_PORTS", s)
-        self.assertIn("-s 10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16 $L -p udp --dport 53 -j REDIRECT --to-ports 1053", s)
-        self.assertIn("-s fc00::/7,fe80::/10", s)
-        self.assertIn("-i lo -j RETURN", s)
-        for line in s.splitlines():
-            if " -A " in line or " -F " in line or " -N " in line:
-                self.assertIn("HD_PORTS", line)
-        self.assertIn("-X HD_PORTS", f.ports_revert_script())
+    def test_private_sources_only(self):
+        for ok in ("192.168.1.20", "10.1.2.3", "172.20.0.5", "127.0.0.1", "fd00::5", "fe80::1%wlan0", "::ffff:192.168.1.9"):
+            self.assertTrue(f.private_source(ok), ok)
+        for bad in ("8.8.8.8", "100.64.0.1", "2a02:1234::5", "::ffff:1.1.1.1", "nonsense"):
+            self.assertFalse(f.private_source(bad), bad)
+
+    def test_dns_addresses_skip_loopback_public_and_link_local(self):
+        ip_json = json.dumps([
+            {"ifname": "lo", "addr_info": [{"family": "inet", "local": "127.0.0.1", "scope": "host"}]},
+            {"ifname": "wlan0", "addr_info": [
+                {"family": "inet", "local": "192.168.1.105", "scope": "global"},
+                {"family": "inet6", "local": "2a02:810d::1", "scope": "global"},
+                {"family": "inet6", "local": "fd12::7", "scope": "global"},
+                {"family": "inet6", "local": "fe80::1", "scope": "link"}]}])
+        self.assertEqual(f.dns_addresses(ip_json), ["192.168.1.105", "fd12::7"])
+        self.assertEqual(f.dns_addresses("not json"), [])
 
     def test_listening(self):
         with tempfile.TemporaryDirectory() as root:
@@ -186,6 +195,63 @@ class PortsTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             p = f.Ports(None, lambda _: None, 8800, lambda: True, root=root)
             self.assertEqual(p.targets(), (8800, None, 1053))
+
+    def test_relays_end_to_end(self):
+        """HTTP and DNS (UDP and TCP) through the relays, on high ports, without any kernel NAT."""
+        def free(kind):
+            with socket.socket(socket.AF_INET, kind) as s:
+                s.bind(("127.0.0.1", 0))
+                return s.getsockname()[1]
+        web = socket.socket()
+        web.bind(("127.0.0.1", 0))
+        web.listen()
+        def serve_web():
+            c, _ = web.accept()
+            c.recv(1024)
+            c.sendall(b"HTTP/1.0 200 OK\r\n\r\nhello")
+            c.close()
+        threading.Thread(target=serve_web, daemon=True).start()
+        dns_up = free(socket.SOCK_DGRAM)
+        u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        u.bind(("127.0.0.1", dns_up))
+        t = socket.socket()
+        t.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        t.bind(("127.0.0.1", dns_up))
+        t.listen()
+        def serve_udp():
+            d, a = u.recvfrom(512)
+            u.sendto(b"answer:" + d, a)
+        def serve_tcp():
+            c, _ = t.accept()
+            c.sendall(b"tcp:" + c.recv(512))
+            c.close()
+        threading.Thread(target=serve_udp, daemon=True).start()
+        threading.Thread(target=serve_tcp, daemon=True).start()
+        http_port, dns_port = free(socket.SOCK_STREAM), free(socket.SOCK_DGRAM)
+        p = f.Ports(None, lambda _: None, web.getsockname()[1], lambda: True, root="/nonexistent", http_port=http_port,
+                    dns_port=dns_port, addresses=lambda: ["127.0.0.1"], dns_target=dns_up)
+        try:
+            o = p.apply({"http": True, "dns": True})
+            self.assertTrue(o.ok, o.detail)
+            with socket.create_connection(("127.0.0.1", http_port), timeout=5) as c:
+                c.sendall(b"GET / HTTP/1.0\r\n\r\n")
+                self.assertTrue(c.recv(1024).endswith(b"hello"))
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as c:
+                c.settimeout(5)
+                c.sendto(b"q1", ("127.0.0.1", dns_port))
+                self.assertEqual(c.recv(512), b"answer:q1")
+            with socket.create_connection(("127.0.0.1", dns_port), timeout=5) as c:
+                c.sendall(b"q2")
+                self.assertEqual(c.recv(512), b"tcp:q2")
+            st = p.status({})
+            self.assertEqual(st["dnsAddresses"], ["127.0.0.1"])
+            self.assertEqual(len(st["mappings"]), 3)
+        finally:
+            p.revert({})
+            for s in (web, u, t):
+                s.close()
+        with self.assertRaises(OSError):
+            socket.create_connection(("127.0.0.1", http_port), timeout=2)
 
 
 if __name__ == "__main__":

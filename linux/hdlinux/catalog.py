@@ -16,6 +16,14 @@ class Service:
 
 
 @dataclass
+class NoticeField:
+    """A value read from a file into `{name}` of a notice (a generated login, never logged)."""
+    name: str
+    file: str
+    pattern: str | None = None
+
+
+@dataclass
 class App:
     id: str
     name: str
@@ -38,6 +46,13 @@ class App:
     setup_notice: bool = False
     after: list[str] = field(default_factory=list)
     has_connection: bool = False
+    # Connection details for services without a login page of their own (ModuleConnection in the app).
+    connection_user: str | None = None
+    connection_file: str | None = None
+    # A notice from the module's log ("pattern" with $1 in "text"), or from files ("fields").
+    notice_pattern: str | None = None
+    notice_text: str | None = None
+    notice_fields: list[NoticeField] = field(default_factory=list)
 
     @property
     def service_names(self) -> list[str]:
@@ -95,6 +110,12 @@ def parse(text: str) -> list[App]:
             setup_notice=bool(o.get("setupNotice")),
             after=_strings(o.get("after")),
             has_connection=bool(o.get("connection")),
+            connection_user=(o.get("connection") or {}).get("username"),
+            connection_file=(o.get("connection") or {}).get("passwordFile"),
+            notice_pattern=(o.get("notice") or {}).get("pattern") or None,
+            notice_text=(o.get("notice") or {}).get("text"),
+            notice_fields=[NoticeField(k, v["file"], v.get("pattern") or None)
+                           for k, v in sorted(((o.get("notice") or {}).get("fields") or {}).items())],
         ))
     return apps
 

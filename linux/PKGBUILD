@@ -8,7 +8,7 @@ arch=('aarch64' 'x86_64')
 url="https://github.com/jay3042005/homedroid"
 license=('GPL-3.0-only')
 makedepends=('git')
-depends=('python' 'systemd' 'iproute2' 'iputils' 'tar' 'util-linux' 'iptables')
+depends=('python' 'systemd' 'iproute2' 'iputils' 'tar' 'util-linux')
 optdepends=(
   'podman: modules that run from container images (Immich, n8n, Audiobookshelf and others)'
   'networkmanager: Wi-Fi watchdog restarts Wi-Fi through nmcli'

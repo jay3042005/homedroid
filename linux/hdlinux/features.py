@@ -11,6 +11,7 @@ import json
 import os
 import re
 import shutil
+import socket
 import subprocess
 import threading
 import time
@@ -747,22 +748,22 @@ class Zram(Feature):
         return OK if self.scan()["present"] else unsupported("This phone has no zram device")
 
 
-# ---- standard ports 80, 443 and 53 (RootPortsCore) -----------------------------------------------
+# ---- standard ports 80, 443 and 53 (RootPortsCore, without NAT) ----------------------------------
 #
-# homedroidd and every module run as root on Linux, so a module could bind a low port itself. The
-# ports stay redirects anyway, as in the app: AdGuard Home keeps the 1053 its catalog entry writes
-# (an existing install's own settings are never edited), systemd-resolved's stub on 127.0.0.53:53
-# never clashes with it, and only private addresses are redirected, so a public address can't reach
-# DNS on 53 through the phone.
+# The app redirects 80 and 53 with iptables nat. The C65's own kernel has neither nf_tables nor the
+# iptables nat table, so homedroidd (root) listens on the low ports itself and relays each
+# connection or query to the real server. That needs nothing from the kernel, leaves AdGuard Home's
+# own settings (DNS on 1053) as they are, and never touches systemd-resolved, which keeps
+# 127.0.0.53:53: DNS listens only on the phone's private addresses. As in the app, only clients with
+# private addresses are served, so the phone's public IPv6 addresses never answer DNS.
 
-PORTS_CHAIN = "HD_PORTS"
 HTTP, HTTPS, DNS = 80, 443, 53
 WEB_PORT = 8080       # the web server's port in the app (Caddy); used when something listens there
 DNS_PORT = 1053       # AdGuard Home's DNS port in apps.json (Tailscale.DNS_PORT in the app)
 PORTS_RECHECK_S = 60
-PORTS_EXCLUDED = ["lo", "tailscale0", "p2p+", "rndis+", "usb+", "ncm+", "ap+", "swlan+", "bt-pan", "podman+", "veth+"]
-SOURCES_V4 = "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.0.0/16"
-SOURCES_V6 = "fc00::/7,fe80::/10"
+PRIVATE_NETS = [ipaddress.ip_network(n) for n in (
+    "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "127.0.0.0/8",
+    "fc00::/7", "fe80::/10", "::1/128")]
 
 
 def ports_defaults() -> dict:
@@ -784,7 +785,7 @@ def ports_validate(posted: dict, current: dict) -> dict:
 
 
 def ports_plan(s: dict, web: int | None, https: int | None, dns: int | None) -> tuple[list[tuple[str, int, int]], list[dict]]:
-    """(mappings as (proto, from, to), skipped) for the settings and the ports that have a listener."""
+    """(mappings as (proto, from, to), skipped) for the settings and the ports that have a server."""
     maps, skipped = [], []
     if s["http"]:
         if web:
@@ -804,29 +805,37 @@ def ports_plan(s: dict, web: int | None, https: int | None, dns: int | None) -> 
     return maps, skipped
 
 
-def _ports_family(v4: str, v6: str, sources4: str, sources6: str, maps) -> str:
-    def fam(fn: str, binary: str, sources: str) -> str:
-        returns = "\n".join(f"$t -A {PORTS_CHAIN} -i {i} -j RETURN" for i in PORTS_EXCLUDED)
-        rules = "\n".join(f"$t -A {PORTS_CHAIN} -s {sources} $L -p {p} --dport {a} -j REDIRECT --to-ports {b}" for p, a, b in maps)
-        return (f"{fn}() (\nset -e\nt='{binary} -w -t nat'\n"
-                f"$t -N {PORTS_CHAIN} 2>/dev/null || true\n$t -F {PORTS_CHAIN}\n"
-                "# Only packets addressed to the phone are redirected, never ones it forwards.\n"
-                f'L=""\nif $t -A {PORTS_CHAIN} -m addrtype --dst-type LOCAL -j RETURN 2>/dev/null; then '
-                f'$t -D {PORTS_CHAIN} -m addrtype --dst-type LOCAL -j RETURN; L="-m addrtype --dst-type LOCAL"; fi\n'
-                f"{returns}\n{rules}\n$t -C PREROUTING -j {PORTS_CHAIN} 2>/dev/null || $t -I PREROUTING 1 -j {PORTS_CHAIN}\n)\n")
-    return (fam("fam4", v4, sources4) + fam("fam6", v6, sources6) +
-            "fam4 || exit 1\nfam6 || echo 'IPv6 NAT is not available, only IPv4 was mapped'\nexit 0\n")
+def private_source(addr: str) -> bool:
+    """Whether a client address may use the relays: private, link-local or loopback (v4-mapped included)."""
+    try:
+        ip = ipaddress.ip_address(addr.split("%", 1)[0])
+    except ValueError:
+        return False
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
+        ip = ip.ipv4_mapped
+    return any(ip in n for n in PRIVATE_NETS if n.version == ip.version)
 
 
-def ports_apply_script(maps, v4: str = "iptables", v6: str = "ip6tables") -> str:
-    """Flushes and refills our own chain, hooked once from PREROUTING; no other chain is edited."""
-    return _ports_family(v4, v6, SOURCES_V4, SOURCES_V6, maps)
-
-
-def ports_revert_script(v4: str = "iptables", v6: str = "ip6tables") -> str:
-    return "\n".join(
-        f"t='{b} -w -t nat'\nwhile $t -D PREROUTING -j {PORTS_CHAIN} 2>/dev/null; do :; done\n"
-        f"$t -F {PORTS_CHAIN} 2>/dev/null\n$t -X {PORTS_CHAIN} 2>/dev/null" for b in (v4, v6)) + "\nexit 0\n"
+def dns_addresses(ip_json: str) -> list[str]:
+    """The phone's own private addresses to serve DNS on, from `ip -j addr`: never loopback (systemd-resolved
+    keeps 127.0.0.53) and never a public address. IPv6 link-local needs a scope, so only ULA addresses."""
+    try:
+        ifaces = json.loads(ip_json or "[]")
+    except ValueError:
+        return []
+    out = []
+    for iface in ifaces:
+        for a in iface.get("addr_info", []):
+            local = a.get("local", "")
+            try:
+                ip = ipaddress.ip_address(local)
+            except ValueError:
+                continue
+            if ip.is_loopback or ip.is_link_local or a.get("scope") == "host":
+                continue
+            if any(ip in n for n in PRIVATE_NETS if n.version == ip.version) and local not in out:
+                out.append(local)
+    return out
 
 
 def listening_tcp(port: int, root: str = "/") -> bool:
@@ -841,16 +850,137 @@ def listening_tcp(port: int, root: str = "/") -> bool:
     return False
 
 
+def _pipe(a: socket.socket, b: socket.socket) -> None:
+    try:
+        while True:
+            data = a.recv(65536)
+            if not data:
+                break
+            b.sendall(data)
+    except OSError:
+        pass
+    finally:
+        for s, how in ((b, socket.SHUT_WR), (a, socket.SHUT_RD)):
+            try:
+                s.shutdown(how)
+            except OSError:
+                pass
+
+
+class TcpRelay:
+    """Accepts on [sock] and pipes each private client to 127.0.0.1:[target()]."""
+
+    def __init__(self, sock: socket.socket, target):
+        self.sock, self.target, self.closed = sock, target, False
+        threading.Thread(target=self._accept, name=f"relay-{sock.getsockname()[1]}", daemon=True).start()
+
+    def _accept(self):
+        while not self.closed:
+            try:
+                client, addr = self.sock.accept()
+            except OSError:
+                return
+            if not private_source(addr[0]):
+                client.close()
+                continue
+            threading.Thread(target=self._serve, args=(client,), daemon=True).start()
+
+    def _serve(self, client: socket.socket):
+        try:
+            upstream = socket.create_connection(("127.0.0.1", self.target()), timeout=5)
+        except OSError:
+            client.close()
+            return
+        upstream.settimeout(None)
+        t = threading.Thread(target=_pipe, args=(upstream, client), daemon=True)
+        t.start()
+        _pipe(client, upstream)
+        t.join(600)
+        client.close()
+        upstream.close()
+
+    def close(self):
+        self.closed = True
+        _close(self.sock)
+
+
+class UdpRelay:
+    """DNS over UDP: each query from a private client goes to 127.0.0.1:[port] and the answer back."""
+
+    def __init__(self, sock: socket.socket, port: int):
+        self.sock, self.port, self.closed = sock, port, False
+        self.slots = threading.BoundedSemaphore(64)
+        threading.Thread(target=self._loop, name=f"relay-udp-{sock.getsockname()[0]}", daemon=True).start()
+
+    def _loop(self):
+        while not self.closed:
+            try:
+                data, addr = self.sock.recvfrom(65535)
+            except OSError:
+                return
+            if not private_source(addr[0]) or not self.slots.acquire(blocking=False):
+                continue
+            threading.Thread(target=self._one, args=(data, addr), daemon=True).start()
+
+    def _one(self, data: bytes, addr):
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as up:
+                up.settimeout(4)
+                up.sendto(data, ("127.0.0.1", self.port))
+                answer = up.recv(65535)
+            self.sock.sendto(answer, addr)
+        except OSError:
+            pass
+        finally:
+            self.slots.release()
+
+    def close(self):
+        self.closed = True
+        _close(self.sock)
+
+
+def _close(sock: socket.socket) -> None:
+    """shutdown() first: a plain close() leaves a thread blocked in accept() or recvfrom() holding the port."""
+    try:
+        sock.shutdown(socket.SHUT_RDWR)
+    except OSError:
+        pass
+    try:
+        sock.close()
+    except OSError:
+        pass
+
+
+def _listen(proto: str, host: str, port: int) -> socket.socket:
+    family = socket.AF_INET6 if ":" in host else socket.AF_INET
+    s = socket.socket(family, socket.SOCK_STREAM if proto == "tcp" else socket.SOCK_DGRAM)
+    try:
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        if family == socket.AF_INET6 and host == "::":
+            s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
+        s.bind((host, port))
+        if proto == "tcp":
+            s.listen(128)
+    except OSError:
+        s.close()
+        raise
+    return s
+
+
 class Ports(Feature):
     """Port 80 to the web server on 8080 when one runs, else to the dashboard; 53 to AdGuard Home's 1053."""
     id = "ports"
 
-    def __init__(self, store, log, dashboard_port: int, adguard_on, root: str = "/"):
+    def __init__(self, store, log, dashboard_port: int, adguard_on, root: str = "/", http_port: int = HTTP,
+                 dns_port: int = DNS, addresses=None, dns_target: int = DNS_PORT):
         super().__init__(store)
         self.log, self.dashboard_port, self.adguard_on, self.root = log, dashboard_port, adguard_on, root
-        self.applied = None
-        self.shown = None
-        self.backend = None
+        self.http_port, self.dns_port, self.dns_target = http_port, dns_port, dns_target
+        self.addresses = addresses or self._addresses
+        self.http = None
+        self.dns: dict[str, list] = {}
+        self.shown = ([], [])
+        self.errors: list[str] = []
         self.settings_now = None
         self.lock = threading.Lock()
         self.stop_event = threading.Event()
@@ -859,57 +989,76 @@ class Ports(Feature):
     def settings(self, posted, current):
         return ports_validate(posted, current)
 
+    def web_target(self) -> int:
+        return WEB_PORT if listening_tcp(WEB_PORT, self.root) else self.dashboard_port
+
     def targets(self) -> tuple[int | None, int | None, int | None]:
-        web = WEB_PORT if listening_tcp(WEB_PORT, self.root) else self.dashboard_port
-        return web, None, DNS_PORT if self.adguard_on() else None
+        return self.web_target(), None, self.dns_target if self.adguard_on() else None
 
-    def _sh(self, script: str) -> tuple[int, str]:
-        return _run(["sh", "-c", script], timeout=30)
+    @staticmethod
+    def _addresses() -> list[str]:
+        return dns_addresses(_run(["ip", "-j", "addr", "show"])[1])
 
-    def _backends(self) -> list[tuple[str, str]]:
-        out = []
-        if shutil.which("iptables"):
-            out.append(("iptables", "ip6tables"))
-        if shutil.which("iptables-legacy"):
-            out.append(("iptables-legacy", "ip6tables-legacy"))
-        return out
+    def _close_http(self):
+        if self.http:
+            self.http.close()
+            self.http = None
 
-    def _hooked(self) -> bool:
-        if not self.backend:
-            return False
-        return self._sh(f"{self.backend[0]} -w -t nat -C PREROUTING -j {PORTS_CHAIN}")[0] == 0
+    def _close_dns(self, keep: set[str] = frozenset()):
+        for addr in [a for a in self.dns if a not in keep]:
+            for r in self.dns.pop(addr):
+                r.close()
 
     def _apply(self, settings) -> Outcome:
         with self.lock:
-            maps, skipped = ports_plan(ports_parse(settings), *self.targets())
-            self.shown = (maps, skipped)
-            note = unsupported("; ".join({"web_off": "port 80: nothing to send it to", "no_https": "port 443: no HTTPS listener",
-                                          "dns_off": "port 53: AdGuard Home isn't installed or is switched off"}[x["reason"]]
-                                         for x in skipped)) if skipped else OK
-            if self.applied is not None and self.applied == maps and (not maps or self._hooked()):
-                return note
-            backends = self._backends()
-            if not backends:
-                return unsupported("iptables isn't installed (pacman -S iptables-nft)")
-            last = ""
-            for v4, v6 in ([self.backend] if self.backend else []) + [b for b in backends if b != self.backend]:
-                rc, out = self._sh(ports_apply_script(maps, v4, v6) if maps else ports_revert_script(v4, v6))
-                if rc == 0:
-                    if self.backend and self.backend != (v4, v6):
-                        self._sh(ports_revert_script(*self.backend))
-                    self.backend, self.applied = (v4, v6), maps
-                    # Remembered so a revert after a restart touches only this backend: listing the
-                    # other one would create its tables as a side effect.
-                    self.store.set(self.id, {"backend": [v4, v6]})
-                    if maps:
-                        self.log("Ports: " + ", ".join(f"{a}/{p} to {b}" for p, a, b in maps) + f" ({v4})")
-                    return note
-                last = out.strip().splitlines()[-1] if out.strip() else f"{v4} exited with {rc}"
-            self.applied = None
-            return failed(last)
+            s = ports_parse(settings)
+            maps, skipped = ports_plan(s, *self.targets())
+            errors = []
+            if any(p == HTTP for _, p, _ in maps):
+                if self.http is None:
+                    try:
+                        try:
+                            sock = _listen("tcp", "::", self.http_port)
+                        except OSError:
+                            sock = _listen("tcp", "0.0.0.0", self.http_port)
+                        self.http = TcpRelay(sock, self.web_target)
+                    except OSError as e:
+                        errors.append(f"port {self.http_port}: {e.strerror or e}")
+            else:
+                self._close_http()
+            if any(p == DNS for _, p, _ in maps):
+                want = self.addresses()
+                self._close_dns(set(want))
+                for addr in want:
+                    if addr in self.dns:
+                        continue
+                    try:
+                        udp = _listen("udp", addr, self.dns_port)
+                        try:
+                            tcp = _listen("tcp", addr, self.dns_port)
+                        except OSError:
+                            udp.close()
+                            raise
+                        self.dns[addr] = [UdpRelay(udp, self.dns_target), TcpRelay(tcp, lambda: self.dns_target)]
+                        self.log(f"Ports: DNS on {addr}:{self.dns_port} goes to AdGuard Home")
+                    except OSError as e:
+                        errors.append(f"port {self.dns_port} on {addr}: {e.strerror or e}")
+                if not want:
+                    errors.append("port 53: the phone has no private network address yet")
+            else:
+                self._close_dns()
+            active = [m for m in maps if (m[1] != HTTP or self.http) and (m[1] != DNS or self.dns)]
+            self.shown, self.errors = (active, skipped), errors
+            if errors:
+                return failed("; ".join(errors))
+            if skipped:
+                return unsupported("; ".join({"web_off": "port 80: nothing to send it to", "no_https": "port 443: no HTTPS listener",
+                                              "dns_off": "port 53: AdGuard Home isn't installed or is switched off"}[x["reason"]]
+                                             for x in skipped))
+            return OK
 
     def _loop(self):
-        # Follows what's running: a web server on 8080 or AdGuard Home switched on or off.
+        # Follows the network (a new DHCP address) and AdGuard Home being switched on or off.
         while not self.stop_event.wait(PORTS_RECHECK_S):
             if self.settings_now is not None:
                 try:
@@ -935,22 +1084,19 @@ class Ports(Feature):
         self.stop_event.set()
         self.settings_now = None
         with self.lock:
-            saved = (self.store.get(self.id) or {}).get("backend")
-            backend = self.backend or (tuple(saved) if saved else None) or next(iter(self._backends()), None)
-            rc = 0
-            if backend:
-                rc, _ = self._sh(ports_revert_script(*backend))
-            self.applied = self.shown = self.backend = None
-            self.store.set(self.id, {})
-        return OK if rc == 0 else failed("Could not remove the port rules")
+            self._close_http()
+            self._close_dns()
+            self.shown, self.errors = ([], []), []
+        return OK
 
     def stop(self):
-        self.stop_event.set()
+        self.revert({})
 
     def status(self, settings):
-        maps, skipped = self.shown or ([], [])
-        return {"mappings": [{"proto": p, "from": a, "to": b} for p, a, b in maps], "skipped": skipped,
-                "applied": bool(self.applied), "https": False, "backend": self.backend[0] if self.backend else None}
+        maps, skipped = self.shown
+        return {"mappings": [{"proto": p, "from": a, "to": (self.web_target() if a == HTTP else b)} for p, a, b in maps],
+                "skipped": skipped, "applied": bool(maps), "https": False, "method": "relay",
+                "dnsAddresses": sorted(self.dns), "errors": self.errors}
 
 
 # ---- the /api/root switchboard (Root.kt) ----------------------------------------------------------

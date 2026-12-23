@@ -13,7 +13,7 @@ import subprocess
 import threading
 import time
 
-from . import catalog, units
+from . import catalog, logins, units
 from .alpine import Alpine, registry_arch
 from .layout import Layout
 
@@ -137,6 +137,8 @@ def aggregate(states: list[str | None]) -> str:
     return "running"
 
 
+LOG_NOTICE_S = 30
+
 # Built-in modules: on Linux these are the distribution's own services, switched with systemctl.
 CORE = [
     {"id": "ssh", "name": "SSH & SFTP", "description": "OpenSSH from Arch Linux ARM (pacman -S openssh).",
@@ -160,6 +162,8 @@ class Modules:
             self.resources = {}
         self.arch = registry_arch()
         self.holds: dict[str, set[str]] = {}
+        # Log notices, read from the journal at most every LOG_NOTICE_S per module (the list is polled every 5 s).
+        self.log_notices: dict[str, tuple[float, str | None]] = {}
         # Called after every reconcile (the ports feature follows AdGuard Home being on or off).
         self.after_reconcile: list = []
         self.lock = threading.RLock()
@@ -379,6 +383,42 @@ class Modules:
         if os.path.isdir(d):
             subprocess.run(["rm", "-rf", "--one-file-system", d], check=False)
 
+    # ---- logins ------------------------------------------------------------------------------------
+
+    def file_notice(self, app: catalog.App, mask: bool = False) -> str | None:
+        """The app's generated login filled into its notice text (Apps.fileNotice); masked for the polled list."""
+        if not app.notice_text or not app.notice_fields:
+            return None
+        data = self.layout.app_data(app.id)
+        return logins.render(app.notice_text, app.notice_fields,
+                             lambda f: logins.read(self.alpine.root, data, f.file, f.pattern), mask)
+
+    def connection(self, app: catalog.App) -> dict | None:
+        """Port, user name and generated password of an app with "connection" in apps.json."""
+        if not app.connection_user or not app.connection_file:
+            return None
+        pw = logins.read(self.alpine.root, self.layout.app_data(app.id), app.connection_file)
+        if pw is None:
+            return None
+        return {"port": app.port, "username": app.connection_user, "password": pw}
+
+    def log_notice(self, app: catalog.App) -> str | None:
+        """A notice the module printed (a pattern in apps.json), from the last lines of its journal."""
+        if not app.notice_pattern or app.notice_fields:
+            return None
+        cached = self.log_notices.get(app.id)
+        if cached and time.monotonic() - cached[0] < LOG_NOTICE_S:
+            return cached[1]
+        names = [units.unit_name(n) for n in app.service_names]
+        try:
+            out = subprocess.run(["journalctl", "--no-pager", "-o", "cat", "-n", "400", *[a for n in names for a in ("-u", n)]],
+                                 capture_output=True, text=True, errors="replace", timeout=5).stdout
+        except (OSError, subprocess.SubprocessError):
+            out = ""
+        notice = logins.log_notice(out.splitlines(), app.notice_pattern, app.notice_text or "")
+        self.log_notices[app.id] = (time.monotonic(), notice)
+        return notice
+
     # ---- dashboard JSON --------------------------------------------------------------------------
 
     def _core_json(self) -> list[dict]:
@@ -440,6 +480,15 @@ class Modules:
                 ss = [states.get(n, (None, 0)) for n in all_specs.get(app.id, [])]
                 o["state"] = aggregate([s for s, _ in ss])
                 o["restarts"] = sum(r for _, r in ss)
+                if app.id not in off:
+                    # Generated logins are masked here: the real text only comes from /notice when asked.
+                    masked = self.file_notice(app, mask=True)
+                    if masked is not None:
+                        o["notice"], o["hasLoginNotice"] = masked, True
+                    else:
+                        n = self.log_notice(app)
+                        if n:
+                            o["notice"] = n
                 if app.id in held:
                     o["notice"] = "Paused by the thermal guard until the phone cools down"
             else:
