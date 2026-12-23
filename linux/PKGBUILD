@@ -19,6 +19,7 @@ optdepends=(
   'caddy: Web hosting and Domains'
   'cloudflared: Cloudflare Tunnel'
   'openssl: the Mail page reads the mail certificate with it'
+  'espeak-ng: AI routines read briefs aloud'
 )
 backup=('etc/homedroid.conf')
 source=("homedroid::git+https://github.com/jay3042005/homedroid.git#branch=arch-linux-c65")

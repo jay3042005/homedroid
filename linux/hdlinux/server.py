@@ -24,6 +24,7 @@ from .batteryguard import BatteryGuard
 from .databases import Databases
 from .ddns import Ddns
 from .ai import Ai
+from .routines import Routines
 from .mail import Mail
 from .mcp import Mcp
 from .deploys import Deploys, github_signature_valid, push_branch, token_matches
@@ -138,6 +139,7 @@ class App:
         modules.extra_specs.append(self.ai.specs)
         modules.extra_core.append(self.ai.module)
         modules.core_switches["ai"] = self.ai.switch
+        self.routines = Routines(layout, modules, self.ai)
         self.port = 8800
         self.mcp = Mcp(self, VERSION)
         modules.extra_specs.append(self.deploys.specs)
@@ -511,7 +513,14 @@ class Handler(BaseHTTPRequestHandler):
             return self.json({"ok": True, "ids": eligible})
         if method == "GET" and seg == ["services"]:
             return self.json(m.services_json())
-        if seg[0] == "ai" and (len(seg) < 2 or seg[1] not in ("routines", "briefs", "speak")):
+        if seg[0] == "ai" and len(seg) > 1 and seg[1] in ("routines", "briefs", "speak"):
+            try:
+                body = self.body_json() if method == "POST" else {}
+            except ValueError as e:
+                return self.error(400, str(e))
+            status, out = app.routines.handle(method, [x for x in seg[1:] if x], body)
+            return self.json(out, status)
+        if seg[0] == "ai":
             try:
                 body = self.body_json() if method == "POST" else {}
             except ValueError as e:

@@ -35,7 +35,7 @@ API calls and the Kotlin sources, plus the measured notes in the handoff from th
 | Tailscale | bundled tailscaled | Linux equivalent: Arch's tailscale, `--netfilter-mode=off` on the C65 | done (switch); settings later |
 | Web hosting | bundled Caddy on 8080 | Linux equivalent: Arch's caddy, config written by homedroidd | done (pacman -S caddy; sites in /srv/homedroid/www) |
 | Cloudflare Tunnel | bundled cloudflared | Linux equivalent: Arch's cloudflared | done (pacman -S cloudflared) |
-| AI (chat, OpenAI-compatible API, routines, briefs) | llama.cpp for Android, cloud providers | port (CPU llama.cpp, providers as is) | done for chat, API, cloud services and models (llama.cpp built on the phone, CPU only); routines and briefs later |
+| AI (chat, OpenAI-compatible API, routines, briefs) | llama.cpp for Android, cloud providers | port (CPU llama.cpp, providers as is) | done (llama.cpp built on the phone, CPU only; briefs are read aloud with espeak-ng) |
 | Wake on LAN | magic packet | port | done |
 | Battery guard (smart plug) | battery level + HTTP plug | port, smart plug only: charging stays with the phone's own charge-guard | done |
 | Network tools (discovery, DNS, scans, speed test) | NetworkTools | port | done (discovery: TCP, SSDP and the neighbour table; no mDNS) |
