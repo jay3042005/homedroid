@@ -17,7 +17,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit, parse_qs
 
-from . import VERSION, device, units
+from . import VERSION, alpine, device, diagnostics, units
 from .features import Root
 from .backups import Backups
 from .files import FileBrowser
@@ -87,6 +87,12 @@ class Auth:
                 return False
             return True
 
+    def revoke_all(self) -> str:
+        """Signs every session out (after a password change) and returns a new one for the browser that changed it."""
+        with self.lock:
+            self.sessions.clear()
+        return self.new_session()
+
     def logout(self, token: str | None) -> None:
         with self.lock:
             self.sessions.pop(token or "", None)
@@ -122,9 +128,111 @@ class App:
         return device.status(self.metrics, self.layout.state, VERSION, self.node_id, socket.gethostname())
 
     def settings(self) -> dict:
-        return {"autostart": True, "cameraEnabled": False, "wolEnabled": self.config.get("wolEnabled", False), "irEnabled": False,
-                "dashboardPort": self.config.get("port", 8800), "sshPort": 22, "webPort": 8080, "appsDns": "",
-                "memoryOnlyLogs": False, "viewerPasswordSet": False, "platform": "linux"}
+        return {"autostart": autostart(), "cameraEnabled": False, "wolEnabled": self.config.get("wolEnabled", False), "irEnabled": False,
+                "dashboardPort": self.config.get("port", 8800), "sshPort": ssh_port(), "webPort": 8080,
+                "appsDns": self.config.get("appsDns", ""), "memoryOnlyLogs": False, "viewerPasswordSet": False, "platform": "linux"}
+
+    def save_settings(self, body: dict, auth_ok) -> tuple[int, dict, str | None]:
+        """POST /api/settings. Returns (status, answer, new session token when the password changed)."""
+        password = body.get("password") or ""
+        if not isinstance(password, str):
+            return 400, {"error": "Invalid password"}, None
+        if password:
+            ok, wait = auth_ok(str(body.get("currentPassword") or ""))
+            if not ok:
+                return (429 if wait else 403), {"error": f"Too many password attempts. Try again in {wait} seconds." if wait
+                                                else "The current password is wrong"}, None
+            if not 12 <= len(password) <= 128 or any(ord(c) < 32 or ord(c) == 127 for c in password):
+                return 400, {"error": "Use 12–128 characters without control characters"}, None
+        if "autostart" in body and not isinstance(body["autostart"], bool):
+            return 400, {"error": "Invalid startup preference"}, None
+        dns = None
+        if "appsDns" in body:
+            dns = alpine.parse_dns(str(body.get("appsDns") or ""))
+            if dns is None:
+                return 400, {"error": "Enter up to three IP addresses, like 1.1.1.1, 9.9.9.9"}, None
+        if "sshPort" in body and body["sshPort"] not in (None, 0, ssh_port()):
+            return 400, {"error": "SSH is the system's OpenSSH here: change Port in /etc/ssh/sshd_config and restart sshd"}, None
+        if body.get("memoryOnlyLogs"):
+            return 400, {"error": "Logs go to the systemd journal here; set Storage=volatile in journald.conf to keep them in memory"}, None
+        if "autostart" in body and body["autostart"] != autostart():
+            r = subprocess.run(["systemctl", "enable" if body["autostart"] else "disable", "homedroid.service"],
+                               capture_output=True, text=True)
+            if r.returncode:
+                return 500, {"error": (r.stderr.strip() or "systemctl failed")[:300]}, None
+        if dns is not None:
+            self.config.set("appsDns", ", ".join(dns))
+            threading.Thread(target=self.modules.alpine.refresh, name="dns", daemon=True).start()
+        token = None
+        if password:
+            write_secret(self.layout.password_file, password + "\n")
+            token = self.auth.revoke_all()
+        return 200, {"ok": True}, token
+
+    def diagnostics(self) -> str:
+        st = self.status()
+        installed = self.modules.installed()
+        mods = {m["id"]: m for m in self.modules.modules_json()["apps"]} if installed else {}
+        services = []
+        for svc in self.modules.services_json():
+            name = units.UNIT_PREFIX + svc["name"] + ".service"
+            services.append({**svc, "log": journal(name, diagnostics.MAX_SERVICE_LINES + 1)})
+        job = self.jobs.json()
+        return diagnostics.format_report({
+            "generatedAt": diagnostics.stamp("%Y-%m-%dT%H:%M:%SZ"), "version": VERSION, "model": st.get("model", ""),
+            "os": device.os_name("/"), "kernel": device.kernel(), "arch": os.uname().machine,
+            "ramFreeMb": st["ramFreeMb"], "ramTotalMb": st["ramTotalMb"], "storageFreeMb": st["storageFreeMb"],
+            "storageTotalMb": st["storageTotalMb"], "uptimeS": st.get("uptime", 0),
+            "battery": {"percent": st.get("battery"), "charging": st.get("charging"), "tempC": st.get("batteryTemp")},
+            "modules": [{"id": a.id, "state": mods.get(a.id, {}).get("state", "?"),
+                         "update": (mods.get(a.id, {}).get("update") or {}).get("status")} for a in installed],
+            "job": job if job.get("title") else None, "services": services,
+            "daemonLog": journal("homedroid.service", diagnostics.MAX_SERVICE_LINES + 1)})
+
+
+def journal(unit: str, n: int) -> list[str]:
+    try:
+        p = subprocess.run(["journalctl", "-u", unit, "-n", str(n), "--no-pager", "-o", "short-iso"],
+                           capture_output=True, text=True, errors="replace", timeout=15)
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return [x for x in p.stdout.splitlines() if not x.startswith("-- ")]
+
+
+def autostart() -> bool:
+    try:
+        return subprocess.run(["systemctl", "is-enabled", "homedroid.service"], capture_output=True, text=True,
+                              timeout=10).stdout.strip() == "enabled"
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def ssh_port(path: str = "/etc/ssh/sshd_config") -> int:
+    """The first Port line of sshd's config (drop-ins first, as sshd reads them), else 22."""
+    files = []
+    d = path + ".d"
+    if os.path.isdir(d):
+        files += sorted(os.path.join(d, f) for f in os.listdir(d) if f.endswith(".conf"))
+    for f in files + [path]:
+        try:
+            with open(f, encoding="utf-8", errors="replace") as fh:
+                for line in fh:
+                    m = re.match(r"\s*Port\s+(\d+)\s*$", line, re.I)
+                    if m:
+                        return int(m.group(1))
+        except OSError:
+            continue
+    return 22
+
+
+def write_secret(path: str, text: str) -> None:
+    tmp = path + ".new"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(text)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
 
 
 def _json(o) -> bytes:
@@ -339,6 +447,22 @@ class Handler(BaseHTTPRequestHandler):
             return self.json(app.jobs.json())
         if method == "GET" and seg == ["settings"]:
             return self.json(app.settings())
+        if method == "POST" and seg == ["settings"]:
+            try:
+                body = self.body_json()
+            except ValueError as e:
+                return self.error(400, str(e))
+            status, out, token = app.save_settings(body, lambda pw: app.auth.check(self.client_address[0], pw))
+            headers = None
+            if token:
+                secure = "; Secure" if (self.headers.get("Origin") or "").startswith("https://") else ""
+                headers = {"Set-Cookie": f"{COOKIE}={token}; Max-Age={SESSION_S}; Path=/; HttpOnly; SameSite=Strict{secure}"}
+            return self.json(out, status, headers)
+        if method == "GET" and seg == ["diagnostics"]:
+            text = app.diagnostics().encode()
+            name = diagnostics.file_name(diagnostics.stamp("%Y%m%d-%H%M%S"))
+            return self.send(200, text, "text/plain; charset=utf-8",
+                             {"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"})
         if seg and seg[0] == "root":
             try:
                 body = self.body_json() if method == "POST" else {}
@@ -514,9 +638,7 @@ class Handler(BaseHTTPRequestHandler):
             name = units.unit_name(service)
         except ValueError:
             return self.error(400, "bad service name")
-        p = subprocess.run(["journalctl", "-u", name, "-n", "300", "--no-pager", "-o", "short-iso"],
-                           capture_output=True, text=True, errors="replace")
-        return self.send(200, p.stdout.encode(), "text/plain; charset=utf-8", {"Cache-Control": "no-store"})
+        return self.json({"name": service, "lines": journal(name, 200)}, headers={"Cache-Control": "no-store"})
 
     def prefs(self, method: str):
         f = os.path.join(self.app.layout.state, "ui-prefs.json")

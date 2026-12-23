@@ -5,7 +5,9 @@ Same rootfs, same apk scripts as the app (Alpine.kt), but entered with a real ch
 """
 
 import hashlib
+import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -133,6 +135,9 @@ class Alpine:
             text = ""
         if "nameserver" not in text or "127.0.0.53" in text and not _resolved_stub_reachable():
             text = "nameserver 1.1.1.1\nnameserver 9.9.9.9\n"
+        custom = apps_dns(self.layout)
+        if custom:  # Settings → DNS for apps
+            text = "".join(f"nameserver {a}\n" for a in custom)
         with open(resolv, "w", encoding="utf-8") as f:
             f.write(text)
         hosts = os.path.join(etc, "hosts")
@@ -183,6 +188,35 @@ class Alpine:
         for line in p.stdout:
             log(line.rstrip("\n"))
         return p.wait()
+
+
+IPV4 = re.compile(r"\d{1,3}(\.\d{1,3}){3}")
+IPV6 = re.compile(r"[0-9a-f:]{2,39}(\d{1,3}(\.\d{1,3}){3})?")
+
+
+def dns_usable(address: str) -> bool:
+    """DnsConfig.usable: a literal IPv4 or global IPv6 address that works without an interface scope."""
+    a = address.strip().lower()
+    if IPV4.fullmatch(a):
+        p = [int(x) for x in a.split(".")]
+        return all(x <= 255 for x in p) and p[0] != 0 and not (p[0] == 169 and p[1] == 254)
+    if ":" not in a or "%" in a or not IPV6.fullmatch(a):
+        return False
+    return not a.startswith(("fe8", "fe9", "fea", "feb")) and a not in ("::", "::1")
+
+
+def parse_dns(text: str) -> list[str] | None:
+    """DnsConfig.parseCustom: up to three addresses split by commas, spaces or lines; None when one isn't usable."""
+    items = [x.strip() for x in re.split(r"[,\s]+", text or "") if x.strip()]
+    return items if len(items) <= 3 and all(dns_usable(x) for x in items) else None
+
+
+def apps_dns(layout: Layout) -> list[str]:
+    try:
+        with open(layout.config, encoding="utf-8") as f:
+            return parse_dns(str(json.load(f).get("appsDns") or "")) or []
+    except (OSError, ValueError, AttributeError):
+        return []
 
 
 def _resolved_stub_reachable() -> bool:
