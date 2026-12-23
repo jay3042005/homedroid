@@ -454,6 +454,10 @@ class Ai:
                         self.send_header("Content-Length", str(len(body)))
                         self.end_headers()
                         return self.wfile.write(body)
+                    # Like DNS and port forwarding: the phone has a public IPv6 address, so only home and tailnet clients.
+                    from .features import private_source
+                    if not private_source(self.client_address[0]):
+                        return self.error(403, "The AI API answers clients on your own network only")
                     h = self.headers.get("Authorization") or ""
                     given = h[7:].strip() if h.lower().startswith("bearer ") else None
                     if not given:
