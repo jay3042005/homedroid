@@ -53,9 +53,9 @@ API calls and the Kotlin sources, plus the measured notes in the handoff from th
 | Diagnostics report | DiagnosticsCore | port | next |
 | Files | FileBrowser | port | done |
 | Backups | Backups | port | done |
-| Terminal | sshd's terminal listener | port (a pty in homedroidd over the same WebSocket) | next |
-| SSH keys, sessions, history | SshAdmin | Linux equivalent: OpenSSH's authorized_keys | later |
-| Port forwarding | PortForwarder | port | next |
+| Terminal | sshd's terminal listener | port (a pty in homedroidd over the same WebSocket) | done |
+| SSH keys, sessions, history | SshAdmin | port: the terminal user's ~/.ssh/authorized_keys, sshd's logins from the journal, bash history | done |
+| Port forwarding | PortForwarder | port | done |
 | Databases, Documents | Databases (SQLite) | port (Python's sqlite3) | later |
 | Dynamic DNS | Ddns | port | later |
 | Firewall (who may open the dashboard) | Firewall | port | later |

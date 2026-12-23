@@ -12543,7 +12543,7 @@ const viewerBlocks = act => document.documentElement.dataset.role === 'viewer' &
 // The same page is served by homedroidd on a phone that boots Linux (linux/ in the repository). Its status and
 // login answers carry platform "linux"; menus it doesn't serve yet are hidden instead of failing. Keep LINUX_TABS
 // in step with linux/MIGRATION.md.
-const LINUX_TABS = ['overview', 'modules', 'files', 'wol', 'backups', 'root', 'settings'];
+const LINUX_TABS = ['overview', 'modules', 'files', 'ssh', 'port-forwarding', 'wol', 'backups', 'root', 'settings'];
 function setPlatform(platform) {
   const linux = platform === 'linux';
   if (!platform && document.documentElement.dataset.platform) return;
@@ -12553,12 +12553,16 @@ function setPlatform(platform) {
   const keep = LINUX_TABS.map(t => `a[data-tab="${t}"]`).join(', ');
   style.textContent = linux ? `html[data-platform="linux"] .nav a[data-tab]${LINUX_TABS.map(t => `:not([data-tab="${t}"])`).join('')},
 html[data-platform="linux"] .ng:not(:has(${keep})), html[data-platform="linux"] #directShareLink, html[data-platform="linux"] [data-nodewrap] { display: none !important; }` : '';
+  const idle = $('#termBox .term-idle');
+  if (linux && idle) idle.textContent = linuxText().termIdle;
 }
 const linuxCopy = {
   en: {storage: 'Folder', storageTitle: '%1 folder', storageText: 'Where %1 keeps its %2 on the phone. Existing files are not moved. Leave it empty to keep it inside Homedroid.',
-    storageField: 'Folder on the phone', storageSave: 'Save', storageSaved: '%1 now uses %2. Existing files were not moved.', storageInside: 'inside Homedroid'},
+    storageField: 'Folder on the phone', storageSave: 'Save', storageSaved: '%1 now uses %2. Existing files were not moved.', storageInside: 'inside Homedroid',
+    termIdle: 'Connect to open a shell as the phone\u2019s own user, or pick Alpine above for the module system.'},
   'pt-BR': {storage: 'Pasta', storageTitle: 'Pasta: %1', storageText: 'Onde o %1 guarda %2 no telefone. Os arquivos existentes não são movidos. Deixe vazio para manter dentro do Homedroid.',
-    storageField: 'Pasta no telefone', storageSave: 'Salvar', storageSaved: '%1 agora usa %2. Os arquivos existentes não foram movidos.', storageInside: 'dentro do Homedroid'},
+    storageField: 'Pasta no telefone', storageSave: 'Salvar', storageSaved: '%1 agora usa %2. Os arquivos existentes não foram movidos.', storageInside: 'dentro do Homedroid',
+    termIdle: 'Conecte para abrir um shell com o usuário do telefone, ou escolha Alpine acima para o sistema dos módulos.'},
 };
 const linuxText = () => linuxCopy[moduleConnectionLocale()] || linuxCopy.en;
 const linuxFill = (t, ...v) => v.reduce((s, x, i) => s.replace(`%${i + 1}`, x), t);

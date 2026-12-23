@@ -17,7 +17,7 @@ function load() {
   const ctx = {
     ACT: {}, calls: [],
     document: {documentElement: root, head: {append: x => head.push(x)}, createElement: () => ({...el})},
-    $: () => head[0] || null,
+    $: sel => sel === '#platformStyle' ? head[0] || null : null,
     moduleConnectionLocale: () => 'en',
   };
   vm.createContext(ctx);

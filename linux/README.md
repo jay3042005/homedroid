@@ -74,10 +74,15 @@ unticked); switching the card off closes the ports.
 - Service logs (from the journal) and restarts.
 - Root page: standard ports, charge current limit, thermal guard, Wi-Fi watchdog and zram, with the app's own settings and checks.
 - Layout preferences (`/api/ui/prefs`).
+- Storage folders, start order, update checks and Update all.
+- Files (home folders, `/srv/homedroid`, module folders, mounted drives), Wake on LAN, Backups (tar archives).
+- Terminal & SSH: the web terminal opens a login shell as the phone's own user (the first account in `/home`,
+  or set `"terminalUser": "name"` in `/var/lib/homedroid/config.json`), or `/bin/sh` in Alpine. The SSH keys list
+  is that user's `~/.ssh/authorized_keys`; sessions come from sshd's journal. sshd's own settings are not touched.
+- Port forwarding: TCP/UDP rules to devices on the LAN. Until there is a Firewall page, only clients on private
+  networks (LAN, Tailscale) can use a rule, because the phone also has a public IPv6 address.
 
-Not ported yet, and answered with a clear "not available on the Linux version" error: AI, IPCam,
-IR, Wake on LAN, battery guard smart plug, deployments, files, terminal, mail, domains, DDNS,
-firewall, backups, cluster, MCP, update checks. Those are the next candidates, roughly in that order of effort.
+The rest of the app is listed with its plan in [MIGRATION.md](MIGRATION.md); menus not ported yet are hidden.
 
 ## Tests
 

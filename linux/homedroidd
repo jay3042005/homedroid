@@ -67,6 +67,7 @@ def main() -> int:
     threading.Thread(target=modules.reconcile, name="reconcile", daemon=True).start()
     threading.Thread(target=root.start, name="root-features", daemon=True).start()
     app.backups.start_clock()
+    app.forwards.start()
 
     def stop(*_):
         threading.Thread(target=httpd.shutdown, daemon=True).start()

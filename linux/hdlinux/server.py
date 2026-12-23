@@ -22,6 +22,8 @@ from .features import Root
 from .backups import Backups
 from .files import FileBrowser
 from .modules import CORE, SIMPLE_CORE, Modules
+from .portforward import PortForwards
+from .terminal import Ssh, Terminals, WebSocket, accept_key, valid_key
 from .wol import WakeOnLan
 
 COOKIE = "homedroid_session"
@@ -102,6 +104,10 @@ class App:
         self.files = FileBrowser(modules)
         self.wol = WakeOnLan(os.path.join(layout.state, "wol.json"))
         self.backups = Backups(modules, os.path.join(layout.state, "backups.json"))
+        self.ssh = Ssh(layout, config)
+        self.terminals = Terminals(layout, config, self.ssh)
+        self.forwards = PortForwards(os.path.join(layout.state, "port-forwards.json"),
+                                     lambda: {a.port for a in modules.catalog if a.port} | {80, 53, 22, 443})
         node = config.get("nodeId")
         if not node:
             node = secrets.token_hex(8)
@@ -349,6 +355,18 @@ class Handler(BaseHTTPRequestHandler):
                 return self.error(400, str(e))
             status, out = app.backups.handle(method, seg[1:], body, query)
             return self.json(out, status)
+        if method == "GET" and seg == ["terminal"]:
+            return self.terminal(query)
+        if seg[0] in ("ssh", "port-forwards"):
+            try:
+                body = self.body_json() if method == "POST" else {}
+            except ValueError as e:
+                return self.error(400, str(e))
+            if seg[0] == "ssh":
+                status, out = app.ssh.handle(method, seg[1:], body, query)
+            else:
+                status, out = app.forwards.handle(method, [x for x in seg[1:] if x], body)
+            return self.json(out, status)
         if seg[0] == "wol":
             if not app.config.get("wolEnabled", False):
                 return self.error(409, "Turn on Wake on LAN in Modules first")
@@ -380,6 +398,33 @@ class Handler(BaseHTTPRequestHandler):
             return self.json({"current": VERSION, "latest": None, "available": False, "platform": "linux",
                               "note": "Update Homedroid for Linux with pacman"})
         return self.error(404, "Not available on the Linux version of Homedroid yet")
+
+    def terminal(self, query: dict):
+        key = self.headers.get("Sec-WebSocket-Key")
+        if (self.headers.get("Upgrade") or "").lower() != "websocket" or key is None:
+            return self.error(400, "expected a WebSocket")
+        # Cookies ride along on cross-site WebSockets too, so insist on the page's own origin.
+        origin = urlsplit(self.headers.get("Origin") or "")
+        if origin.scheme not in ("http", "https") or origin.netloc.lower() != (self.headers.get("Host") or "").lower():
+            return self.error(403, "wrong origin")
+        if self.headers.get("Sec-WebSocket-Version") != "13" or not valid_key(key):
+            return self.error(400, "invalid WebSocket handshake")
+
+        def num(k, d):
+            try:
+                return max(1, min(int((query.get(k) or [d])[0]), 1000))
+            except ValueError:
+                return d
+        self.close_connection = True
+        self.send_response(101)
+        self.send_header("Upgrade", "websocket")
+        self.send_header("Connection", "Upgrade")
+        self.send_header("Sec-WebSocket-Accept", accept_key(key))
+        self.end_headers()
+        self.wfile.flush()
+        self.connection.settimeout(None)
+        ws = WebSocket(self.rfile, self.wfile)
+        self.app.terminals.run(ws, num("cols", 80), num("rows", 24), (query.get("alpine") or [""])[0] == "1", self.client_address[0])
 
     def module_action(self, app_id: str, action: str):
         m, jobs = self.app.modules, self.app.jobs
