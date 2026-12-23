@@ -675,8 +675,13 @@ class Modules:
                  "services": app.service_names}
             if not app.supports(self.arch):
                 o["unavailable"] = f"Not available for {self.arch}"
+            eula = False
             if inst:
                 o["update"] = self.updates.status(app)
+                if app.id == "minecraft":
+                    from . import minecraft
+                    o["server"] = minecraft.state(self.alpine.root, self.storage_dir(app))
+                    eula = o["server"]["eula"]
                 auth_dir = self.auth_config_dir(app)
                 if auth_dir:
                     st = appauth.status(auth_dir)
@@ -690,7 +695,7 @@ class Modules:
                     masked = self.file_notice(app, mask=True)
                     if masked is not None:
                         o["notice"], o["hasLoginNotice"] = masked, True
-                    else:
+                    elif not eula:  # a stale "accept the EULA" line is hidden once it's accepted
                         n = self.log_notice(app)
                         if n:
                             o["notice"] = n

@@ -24,7 +24,7 @@ API calls and the Kotlin sources, plus the measured notes in the handoff from th
 | Job progress bar | Jobs progress | port | done (apk and wget; podman pulls show no bar) |
 | First-run login for Audiobookshelf (`setup-login`) | AppAuth | port | done |
 | "Finish setup" notice (`dismiss-setup-notice`) | SetupNoticeCore | port | done |
-| Minecraft server settings, versions, plugins | MinecraftCore, MinecraftPaper | port | later |
+| Minecraft server settings, versions, plugins | MinecraftCore, MinecraftPaper | port | done |
 | Move a module to another phone (`export`, move) | Cluster | port with Cluster | later |
 
 ## Built-in modules

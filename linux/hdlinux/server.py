@@ -26,6 +26,7 @@ from .ddns import Ddns
 from .ai import Ai
 from .routines import Routines
 from .mail import Mail
+from . import minecraft as mc
 from .mcp import Mcp
 from .deploys import Deploys, github_signature_valid, push_branch, token_matches
 from . import directshare
@@ -135,6 +136,7 @@ class App:
         modules.core_switches["network"] = lambda on, body: self.network.enable(on)
         self.deploys = Deploys(layout, modules, jobs, config)
         self.mail = Mail(modules, jobs)
+        self.paper = mc.Paper()
         self.ai = Ai(layout, modules, jobs, config)
         modules.extra_specs.append(self.ai.specs)
         modules.extra_core.append(self.ai.module)
@@ -391,6 +393,7 @@ class Handler(BaseHTTPRequestHandler):
         # A file upload streams its body to disk itself (files.py); everything else is read here.
         streamed = (self.command == "PUT" and path.startswith("/api/files/")) or (
             self.command == "POST" and (re.fullmatch(r"/api/deploys/[^/]+/upload", path) is not None
+                                        or path == "/api/modules/minecraft/plugin/upload"
                                         or re.fullmatch(r"/hooks/deploy/[^/]+/artifact", path) is not None))
         if not streamed and (n < 0 or n > MAX_BODY):
             self.close_connection = True
@@ -677,6 +680,8 @@ class Handler(BaseHTTPRequestHandler):
         if method == "POST" and seg == ["server", "restart"]:
             threading.Thread(target=m.reconcile, daemon=True).start()
             return self.ok()
+        if seg[:2] == ["modules", "minecraft"] and len(seg) > 2 and seg[2] in ("server", "versions", "version", "plugin"):
+            return self.minecraft(method, seg[2:], query)
         if method == "GET" and len(seg) == 3 and seg[0] == "modules" and seg[2] in ("connection", "notice"):
             return self.module_login(seg[1], seg[2])
         if method == "POST" and len(seg) == 3 and seg[0] == "modules":
@@ -685,6 +690,87 @@ class Handler(BaseHTTPRequestHandler):
             return self.json({"current": VERSION, "latest": None, "available": False, "platform": "linux",
                               "note": "Update Homedroid for Linux with pacman"})
         return self.error(404, "Not available on the Linux version of Homedroid yet")
+
+    def minecraft(self, method: str, seg: list[str], query: dict):
+        """The Minecraft module's server dialog, Paper versions and plugins (Dashboard.kt minecraft*)."""
+        app, m = self.app, self.app.modules
+        a = m.app("minecraft")
+        if a is None or not m.is_installed(a):
+            return self.error(404, "Minecraft is not installed")
+        root, storage = m.alpine.root, m.storage_dir(a)
+        from .modules import unit_states
+        running = lambda: any(st == "running" for st, _ in unit_states([s.name for s in m.specs(a)]).values())
+        def low_ram() -> bool:
+            with open("/proc/meminfo") as f:
+                return device.meminfo(f.read()).get("MemTotal", 0) // 1024 <= mc.LOW_RAM_PHONE_MB
+
+        def server_json(st):
+            lr = low_ram()
+            return {**st, "lowRamPhone": lr, "load": mc.estimate_load(st, lr), "plugins": mc.list_plugins(root, storage)}
+        try:
+            if seg == ["server"] and method == "GET":
+                return self.json(server_json(mc.state(root, storage)))
+            if seg == ["server"] and method == "POST":
+                patch = mc.parse_patch(self.body_json())
+                st = mc.apply(root, storage, patch)
+                return self.json({**server_json(st), "restart": any(k in patch for k in mc.SETTINGS_KEYS) and running()})
+            if seg == ["plugin"] and method == "POST":
+                b = self.body_json()
+                if not isinstance(b.get("name"), str):
+                    return self.error(400, "name must be text")
+                if not isinstance(b.get("enabled"), bool):
+                    return self.error(400, "enabled must be true or false")
+                before = next((p["enabled"] for p in mc.list_plugins(root, storage) if p["name"] == b["name"].strip().removesuffix(".disabled")), None)
+                p = mc.toggle_plugin(root, storage, b["name"], b["enabled"])
+                return self.json({"plugin": p, "plugins": mc.list_plugins(root, storage),
+                                  "restart": before is not None and before != b["enabled"] and running()})
+            if seg == ["plugin", "upload"] and method == "POST":
+                name = mc.check_plugin_name((query.get("name") or [""])[0])
+                p = mc.save_plugin(root, storage, name, self.rfile, self.content_length())
+                return self.json({"plugin": p, "plugins": mc.list_plugins(root, storage), "restart": running()})
+            if seg == ["plugin", "delete"] and method == "POST":
+                name = self.body_json().get("name")
+                if not isinstance(name, str) or not name.strip():
+                    return self.error(400, "name must be text")
+                was = next((p["enabled"] for p in mc.list_plugins(root, storage) if p["name"] == name.strip().removesuffix(".disabled")), False)
+                p = mc.delete_plugin(root, storage, name)
+                return self.json({"deleted": p, "plugins": mc.list_plugins(root, storage), "restart": was and running()})
+            if seg == ["versions"] and method == "GET":
+                st = mc.state(root, storage)
+                try:
+                    versions = app.paper.versions(query.get("refresh") == ["1"])
+                except (OSError, ValueError) as e:
+                    return self.error(502, str(e) or "Couldn't reach PaperMC")
+                return self.json({"current": st["version"], "currentVersion": mc.minecraft_version(st["version"]),
+                                  "javaMajor": st["javaMajor"], "hasWorld": st["hasWorld"], "versions": versions})
+            if seg == ["version"] and method == "POST":
+                v = self.body_json().get("version")
+                if not isinstance(v, str):
+                    return self.error(400, "version must be text")
+                if not mc.supported(v):
+                    return self.error(400, f"Choose a supported Paper release version ({mc.MIN_VERSION} or newer)")
+                v = v.strip()
+
+                def work():
+                    app.jobs.line(f"Resolving Paper {v}")
+                    b = app.paper.latest(v)
+                    app.jobs.line(f"Resolved Paper {b['stamp']} (Java {b['javaMajor']})")
+                    app.jobs.line(f"Installing Java {b['javaMajor']} and Paper {b['stamp']}")
+                    m.alpine.ensure(app.jobs.line)
+                    rc = m.alpine.run(mc.install_script(b), app.jobs.line)
+                    if rc != 0:
+                        return f"Paper install exited with {rc}"
+                    if a.id not in m.disabled():
+                        subprocess.run(["systemctl", "restart", "--no-block", *[s.name for s in m.specs(a)]], capture_output=True)
+                    return None
+                if not app.jobs.start(f"Switching Minecraft to Paper {v}", work, a.name):
+                    return self.error(409, "Another job is already running")
+                return self.json({"ok": True, "version": v, "job": True})
+        except ValueError as e:
+            return self.error(400, str(e) or "Invalid setting")
+        except OSError as e:
+            return self.error(400, str(e) or "Upload failed")
+        return self.error(404, "no such endpoint")
 
     def content_length(self) -> int:
         try:
