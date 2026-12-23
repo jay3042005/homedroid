@@ -17,6 +17,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit, parse_qs
 from .moves import Moves, library_confirmed, LIBRARY_FIELD, LIBRARY_REFUSED
+from . import viewer
 
 from . import VERSION, alpine, appauth, device, diagnostics, units
 from .features import Root
@@ -65,6 +66,7 @@ class Auth:
     def __init__(self, password_file: str):
         self.password_file = password_file
         self.sessions: dict[str, float] = {}
+        self.viewer_sessions: dict[str, float] = {}
         self.failures: dict[str, tuple[int, float]] = {}
         self.lock = threading.Lock()
 
@@ -72,13 +74,14 @@ class Auth:
         with open(self.password_file, encoding="utf-8") as f:
             return f.read().strip()
 
-    def check(self, client: str, given: str) -> tuple[bool, int]:
+    def check(self, client: str, given: str, matches=None) -> tuple[bool, int]:
+        """Checks [given] against the dashboard password (or [matches]), under the same attempt limits."""
         with self.lock:
             n, until = self.failures.get(client, (0, 0.0))
             if until > time.time():
                 return False, int(until - time.time()) + 1
             pw = self.password()
-            if pw and hmac.compare_digest(given.encode(), pw.encode()):
+            if (matches(given) if matches else bool(pw) and hmac.compare_digest(given.encode(), pw.encode())):
                 self.failures.pop(client, None)
                 return True, 0
             n += 1
@@ -86,33 +89,45 @@ class Auth:
             self.failures[client] = (n, time.time() + wait)
             return False, wait
 
-    def new_session(self) -> str:
+    def new_session(self, viewer: bool = False) -> str:
         token = secrets.token_urlsafe(32)
         with self.lock:
-            self.sessions[token] = time.time() + SESSION_S
+            (self.viewer_sessions if viewer else self.sessions)[token] = time.time() + SESSION_S
         return token
 
-    def valid(self, token: str | None) -> bool:
+    def _valid(self, table: dict, token: str | None) -> bool:
         if not token:
             return False
         with self.lock:
-            exp = self.sessions.get(token)
+            exp = table.get(token)
             if exp is None:
                 return False
             if exp < time.time():
-                del self.sessions[token]
+                del table[token]
                 return False
             return True
+
+    def valid(self, token: str | None) -> bool:
+        return self._valid(self.sessions, token)
+
+    def viewer(self, token: str | None) -> bool:
+        return self._valid(self.viewer_sessions, token)
+
+    def revoke_viewers(self) -> None:
+        with self.lock:
+            self.viewer_sessions.clear()
 
     def revoke_all(self) -> str:
         """Signs every session out (after a password change) and returns a new one for the browser that changed it."""
         with self.lock:
             self.sessions.clear()
+            self.viewer_sessions.clear()
         return self.new_session()
 
     def logout(self, token: str | None) -> None:
         with self.lock:
             self.sessions.pop(token or "", None)
+            self.viewer_sessions.pop(token or "", None)
 
 
 class App:
@@ -200,7 +215,8 @@ class App:
     def settings(self) -> dict:
         return {"autostart": autostart(), "cameraEnabled": False, "wolEnabled": self.config.get("wolEnabled", False), "irEnabled": False,
                 "dashboardPort": self.config.get("port", 8800), "sshPort": ssh_port(), "webPort": 8080,
-                "appsDns": self.config.get("appsDns", ""), "memoryOnlyLogs": False, "viewerPasswordSet": False, "platform": "linux"}
+                "appsDns": self.config.get("appsDns", ""), "memoryOnlyLogs": False,
+                "viewerPasswordSet": bool(self.config.get("viewerPasswordHash")), "platform": "linux"}
 
     def save_settings(self, body: dict, auth_ok) -> tuple[int, dict, str | None]:
         """POST /api/settings. Returns (status, answer, new session token when the password changed)."""
@@ -214,6 +230,8 @@ class App:
                                                 else "The current password is wrong"}, None
             if not 12 <= len(password) <= 128 or any(ord(c) < 32 or ord(c) == 127 for c in password):
                 return 400, {"error": "Use 12–128 characters without control characters"}, None
+            if viewer.verify_password(password, self.config.get("viewerPasswordHash", "")):
+                return 400, {"error": "The dashboard password must differ from the viewer password"}, None
         if "autostart" in body and not isinstance(body["autostart"], bool):
             return 400, {"error": "Invalid startup preference"}, None
         dns = None
@@ -320,6 +338,11 @@ class Handler(BaseHTTPRequestHandler):
     # ---- plumbing ---------------------------------------------------------------------------------
 
     def send(self, status: int, body: bytes, ctype: str, headers: dict | None = None) -> None:
+        vp = getattr(self, "viewer_path", None)
+        if vp and status == 200:
+            body = viewer.redact(vp, body) if ctype.startswith("application/json") else None
+            if body is None:
+                status, body, ctype = 502, _json({"error": "Could not prepare a view-only answer"}), "application/json; charset=utf-8"
         self.send_response(status)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
@@ -399,6 +422,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _route(self):
         app = self.app
+        self.viewer_path = None  # set per request: one connection can carry several
         url = urlsplit(self.path)
         path, query = url.path, parse_qs(url.query)
         # Read the whole body first: an answer sent before it would leave it to be parsed as the next request.
@@ -463,16 +487,35 @@ class Handler(BaseHTTPRequestHandler):
         client = self.client_address[0]
         if path == "/api/login" and self.command == "POST":
             given = str(self.body_json().get("password", ""))
-            ok, wait = app.auth.check(client, given)
+            role = [viewer.ADMIN]
+
+            def matches(pw):
+                admin = app.auth.password()
+                if admin and hmac.compare_digest(pw.encode(), admin.encode()):
+                    return True
+                if viewer.verify_password(pw, app.config.get("viewerPasswordHash", "")):
+                    role[0] = viewer.VIEWER
+                    return True
+                return False
+            ok, wait = app.auth.check(client, given, matches)
             if not ok:
                 if wait:
                     return self.json({"error": f"Too many password attempts. Try again in {wait} seconds.", "retryAfter": wait},
                                      429, {"Retry-After": str(wait)})
                 return self.error(401, "Incorrect password")
-            token = app.auth.new_session()
+            token = app.auth.new_session(viewer=role[0] == viewer.VIEWER)
             secure = "; Secure" if (self.headers.get("Origin") or "").startswith("https://") else ""
-            return self.json({"ok": True, "role": "admin", "platform": "linux"},
+            return self.json({"ok": True, "role": role[0], "platform": "linux"},
                              headers={"Set-Cookie": f"{COOKIE}={token}; Max-Age={SESSION_S}; Path=/; HttpOnly; SameSite=Strict{secure}"})
+        if not app.auth.valid(self.cookie()) and app.auth.viewer(self.cookie()):
+            # A read-only login: only the listed GETs, with secrets cut from the answers (see viewer.py).
+            if not viewer.allowed(self.command, path, query):
+                return self.error(403, "This login is view-only")
+            seg = path.removeprefix("/api/").split("/")
+            if seg == ["session"]:
+                return self.json({"role": viewer.VIEWER, "platform": "linux"})
+            self.viewer_path = path
+            return self.api(seg, query)
         if not app.auth.valid(self.cookie()):
             b = self.bearer()
             ok, wait = app.auth.check(client, b) if b else (False, 0)
@@ -505,6 +548,25 @@ class Handler(BaseHTTPRequestHandler):
         if method == "POST" and seg == ["logout"]:
             app.auth.logout(self.cookie())
             return self.json({"ok": True}, headers={"Set-Cookie": f"{COOKIE}=; Max-Age=0; Path=/; HttpOnly; SameSite=Strict"})
+        if method == "POST" and seg == ["settings", "viewer-password"]:
+            try:
+                body = self.body_json()
+            except ValueError as e:
+                return self.error(400, str(e))
+            ok, wait = app.auth.check(self.client_address[0], str(body.get("currentPassword") or ""))
+            if not ok:
+                return self.error(429 if wait else 403, f"Too many password attempts. Try again in {wait} seconds." if wait
+                                  else "The current password is wrong")
+            if body.get("clear"):
+                app.config.set("viewerPasswordHash", "")
+            else:
+                pw = body.get("password")
+                err = viewer.password_error(pw, app.auth.password()) if isinstance(pw, str) else "Enter a password"
+                if err:
+                    return self.error(400, err)
+                app.config.set("viewerPasswordHash", viewer.hash_password(pw))
+            app.auth.revoke_viewers()
+            return self.ok()
         if method == "GET" and seg == ["session"]:
             return self.json({"role": "admin", "platform": "linux"})
         if method == "GET" and seg == ["status"]:

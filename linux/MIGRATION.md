@@ -51,6 +51,7 @@ API calls and the Kotlin sources, plus the measured notes in the handoff from th
 | Root page | RootFeatures | port, per feature below | done |
 | Settings: dashboard password, start on boot, logs, DNS | Config | port (password, DNS); start on boot is systemd's | done |
 | Diagnostics report | DiagnosticsCore | port | done |
+| Viewer password (read-only login) | ViewerAccessCore | port | done (same rules: only read-only pages, secrets cut from the answers) |
 | Files | FileBrowser | port | done |
 | Backups | Backups | port | done |
 | Terminal | sshd's terminal listener | port (a pty in homedroidd over the same WebSocket) | done |
